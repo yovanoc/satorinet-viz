@@ -128,7 +128,7 @@ export function resolvePoolFee(
             reason,
           }))
         : [],
-      warning,
+      warning: legacy.fees ? warning : `Pool ${enrichedPool?.address ?? "unknown"}: Audit commission ${audit.reason}; configured entry has no pool fee; fee is not verified. No commission was deducted on unverified days; Net is not verified for those days.`,
     };
   }
 
@@ -137,8 +137,8 @@ export function resolvePoolFee(
     fees: null,
     temporaryReductions: [],
     warning: pool
-      ? `${warning.slice(0, -1)} and no configured pool fee; fee is not verified.`
-      : "No valid audit or configured pool fee; fee is not verified.",
+      ? `Pool ${enrichedPool?.address ?? "unknown"}: Audit commission ${audit.reason}; no configured pool fee; fee is not verified. No commission was deducted on unverified days; Net is not verified for those days.`
+      : "No valid audit or configured pool fee; fee is not verified. No commission was deducted on unverified days; Net is not verified for those days.",
   };
 }
 

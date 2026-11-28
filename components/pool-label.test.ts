@@ -120,6 +120,7 @@ test("both pool tables share the registry and use selected-day vault evidence on
     getVaultsForWallet: async (address: string) => address === syna[0] ? [syna[1]] : [],
   });
   mockModule("../lib/db/cache-utils", { cacheLifeForDate: () => {} });
+  mockModule("../lib/db/queries/pools/historical-data", {});
 
   const financialStarted = Promise.withResolvers<void>();
   const getEarnings = t.mock.fn(async (inputs: Pool[], _date: Date, _days: number) => {
@@ -128,14 +129,37 @@ test("both pool tables share the registry and use selected-day vault evidence on
   });
   const getFees = t.mock.fn(async (inputs: FeePool[], dates: Date[]) => Object.fromEntries(
     dates.map((date) => [dayKey(date), Object.fromEntries(
-      inputs.map((pool) => [pool.address, resolvePoolFee(pool, date, null)])
+      inputs.map((pool) => [pool.address, resolvePoolFee(pool, date, pool.address === kube[0]
+        ? [{ pool_wallet: pool.address, pool_vault: null, pool_commission: 25 }]
+        : null)])
     )])
   ));
   mockModule("../lib/db/queries/pools/historical-earnings", { getPoolsHistoricalEarnings: getEarnings });
   mockModule("../lib/db/queries/pools/fees", { feeDateKey: dayKey, getPoolFeeSnapshots: getFees });
   mockModule("../lib/db/queries/predictors/max-delegated-stake", { getMaxDelegatedStake: async () => 1500 });
   mockModule("../lib/livecoinwatch", { getSatoriPriceForDateSafe: async () => 0.18 });
-  mockModule("../components/pools/pools-staking-comparison", { PoolsStakingComparison: () => null });
+  let chartEntry: { poolEarnings: Record<string, unknown> } | undefined;
+  const tooltipLabels: string[] = [];
+  const pass = ({ children }: { children?: React.ReactNode }) => createElement("div", null, children);
+  mockModule("recharts", {
+    ComposedChart: ({ children, data }: { children?: React.ReactNode; data: typeof chartEntry[] }) => {
+      chartEntry = data[0];
+      return createElement("div", null, children);
+    },
+    XAxis: () => null, YAxis: () => null, Area: () => null,
+    Tooltip: ({ formatter }: { formatter: (value: number[], name: string, item: object) => unknown[] }) => {
+      if (chartEntry) for (const id of Object.keys(chartEntry.poolEarnings)) {
+        tooltipLabels.push(String(formatter([1, 1], "", { payload: chartEntry, color: "#888", graphicalItemId: id })[1]));
+      }
+      return null;
+    },
+    Legend: ({ content }: { content: (props: object) => React.ReactNode }) => createElement("div", null, content({})),
+    DefaultLegendContent: ({ payload }: { payload: { value: string }[] }) => createElement("div", { "data-test": "earnings-legend" }, payload.map(({ value }) => value).join("|")),
+  });
+  mockModule("../components/ui/chart", { ChartContainer: pass });
+  for (const id of ["../app/pools/page", "../components/pools/pools-staking-comparison", "../components/pools/pools-comparison-tabs", "../components/pools/pools-staking-comparison-chart"]) {
+    t.after(() => { delete require.cache[require.resolve(id)]; });
+  }
   mockModule("../components/section-cards-pools", { SectionCardsPools: () => null });
   mockModule("../components/date-picker-wrapper", { __esModule: true, default: () => null });
 
@@ -157,6 +181,12 @@ test("both pool tables share the registry and use selected-day vault evidence on
   assert.match(historical, /pool names are current, not historical/);
   expectLabels(historical, ["Namaste Club", "kube2", "Synapool", "Satorinet", "Unknown Pool"]);
   assert.equal(getLivePools.mock.callCount(), 1);
+  const legend = historical.match(/<div data-test="earnings-legend">([^<]*)<\/div>/)?.[1];
+  assert.ok(legend, "actual Earnings legend renders");
+  assert.match(legend, /Namaste Club/);
+  assert.match(legend, /Synapool/);
+  assert.ok(tooltipLabels.some((label) => label.startsWith("Namaste Club (")), "tooltip uses selected-day Namaste label");
+  assert.ok(tooltipLabels.some((label) => label.startsWith("Synapool (")), "tooltip uses selected-day Synapool label");
   const historicalTables = tables(historical);
   assert.doesNotMatch(historicalTables[0]!, /Workers \(Live\)|63\.0%/);
   assert.match(historicalTables[1]!, /Unverified/);
@@ -166,7 +196,16 @@ test("both pool tables share the registry and use selected-day vault evidence on
     table.replace("Namaste Club", "Unknown Pool").replace("kube2", "Unknown Pool")
   );
   response = () => new Promise<never>(() => {});
-  assert.deepEqual(tables(await renderPage()), baseline, "both actual tables finish without the stalled registry");
+  tooltipLabels.length = 0;
+  const noRegistry = await renderPage();
+  assert.deepEqual(tables(noRegistry), baseline, "both actual tables finish without the stalled registry");
+  const unknownLegend = noRegistry.match(/<div data-test="earnings-legend">([^<]*)<\/div>/)?.[1];
+  assert.ok(unknownLegend, "actual Earnings legend renders with no registry");
+  for (const address of [namaste[0], kube[0]]) {
+    assert.ok(unknownLegend.includes(`Unknown Pool (${address})`), `legend identifies unknown ${address}`);
+  }
+  assert.ok(tooltipLabels.includes(`Unknown Pool (${namaste[0]}) (unverified fee)`));
+  assert.ok(tooltipLabels.includes(`Unknown Pool (${kube[0]}) (25.00%)`));
   response = () => Promise.reject(new Error("registry unavailable"));
   assert.deepEqual(tables(await renderPage()), baseline, "registry rejection is also optional");
   const satorinet = KNOWN_POOLS.find(({ name }) => name === "Satorinet")!;
@@ -177,10 +216,16 @@ test("both pool tables share the registry and use selected-day vault evidence on
       ? { ...synapool, address, vault_address: syna[1] }
       : { address, name: "Unknown Pool", color: "#888", vault_address: undefined }
   );
-  assert.deepEqual(getEarnings.mock.calls.map(({ arguments: args }) => args), [
+  assert.deepEqual(getEarnings.mock.calls.filter(({ arguments: args }) => args[2] === 90).map(({ arguments: args }) => args), [
     [financialPools, selectedDate, 90], [financialPools, selectedDate, 90], [financialPools, selectedDate, 90],
   ]);
-  assert.deepEqual(getFees.mock.calls.map(({ arguments: args }) => args), [
+  assert.deepEqual(getEarnings.mock.calls.filter(({ arguments: args }) => args[2] === undefined).map(({ arguments: args }) => args), [
+    [financialPools.slice(0, 4), selectedDate], [financialPools.slice(0, 4), selectedDate], [financialPools.slice(0, 4), selectedDate],
+  ]);
+  assert.deepEqual(getFees.mock.calls.filter(({ arguments: args }) => args[0].length === 4).map(({ arguments: args }) => args), [
+    [financialPools.slice(0, 4), [selectedDate]], [financialPools.slice(0, 4), [selectedDate]], [financialPools.slice(0, 4), [selectedDate]],
+  ]);
+  assert.deepEqual(getFees.mock.calls.filter(({ arguments: args }) => args[0].length === financialPools.length).map(({ arguments: args }) => args), [
     [financialPools, [selectedDate]], [financialPools, [selectedDate]], [financialPools, [selectedDate]],
   ]);
 
@@ -219,4 +264,39 @@ test("both pool tables share the registry and use selected-day vault evidence on
   hasData = false;
   assert.match(await renderPage(), /No pool data for this day/);
   assert.equal(getLivePools.mock.callCount(), 7);
+});
+
+test("earnings legend and tooltip use names and raw identities for same-color pools", async (t) => {
+  function mockModule(id: string, exports: object) {
+    const path = require.resolve(id);
+    const original = require.cache[path];
+    require.cache[path] = Object.assign(new Module(path), { loaded: true, exports });
+    t.after(() => { if (original) require.cache[path] = original; else delete require.cache[path]; });
+  }
+  const identities = [namaste[0], kube[0]];
+  const named = identities.map((address, i) => ({ address, name: ["Namaste Club", "kube2"][i]!, color: "#888" }));
+  const raw = named.map((pool) => ({ ...pool, name: "Unknown Pool" }));
+  const fee = resolvePoolFee({ address: identities[0]! }, selectedDate, null);
+  const entry = { date: selectedDate, satoriPrice: 1, fullStakeAmount: 1, poolEarnings: Object.fromEntries(raw.map((pool, i) => [pool.address, { pool, earnings_per_staking_power: i + 1, fees: fee }])) };
+  const seen: string[] = [];
+  const pass = ({ children }: { children?: React.ReactNode }) => createElement("div", null, children);
+  mockModule("recharts", {
+    ComposedChart: pass, XAxis: () => null, YAxis: () => null,
+    Area: ({ id }: { id: string }) => { seen.push(`area:${id}`); return null; },
+    Tooltip: ({ formatter }: { formatter: (value: number[], name: string, item: object) => unknown[] }) => {
+      for (const id of identities) seen.push(`tooltip:${formatter([1, 1], "", { payload: entry, color: "#888", graphicalItemId: id })[1]}`);
+      return null;
+    },
+    Legend: ({ content }: { content: (props: object) => React.ReactNode }) => createElement("div", null, content({})),
+    DefaultLegendContent: ({ payload }: { payload: { value: string }[] }) => createElement("div", null, payload.map(({ value }) => value).join("|")),
+  });
+  mockModule("../components/ui/chart", { ChartContainer: pass });
+  const { PoolsStakingComparisonChart } = await import("./pools/pools-staking-comparison-chart");
+  const html = (await new Response(await renderToReadableStream(createElement(PoolsStakingComparisonChart, { data: [entry], pools: named, satoriPrice: 1, fullStakeAmount: 1 }))).text());
+  assert.match(html, /Namaste Club/);
+  assert.match(html, /kube2/);
+  assert.ok(seen.includes(`area:${identities[0]}`));
+  assert.ok(seen.includes(`area:${identities[1]}`));
+  assert.ok(seen.includes("tooltip:Namaste Club (unverified fee)"));
+  assert.ok(seen.includes("tooltip:kube2 (unverified fee)"));
 });

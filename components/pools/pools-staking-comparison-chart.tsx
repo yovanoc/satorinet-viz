@@ -195,7 +195,7 @@ export function PoolsStakingComparisonChart({
               formatter={(
                 value,
                 _name,
-                item: { payload?: Entry; color?: string }
+                item: { payload?: Entry; graphicalItemId?: string }
               ) => {
                 if (!item.payload) {
                   return [];
@@ -203,10 +203,7 @@ export function PoolsStakingComparisonChart({
                 const entry: Entry = item.payload;
                 const allPools = entry.poolEarnings;
 
-                // TODO didn't find a better way to get the pool data
-                const poolData = Object.values(allPools).find(
-                  (pool) => pool.pool.color === item.color
-                );
+                const poolData = item.graphicalItemId ? allPools[item.graphicalItemId] : undefined;
 
                 if (!poolData) {
                   return [];
@@ -238,7 +235,7 @@ export function PoolsStakingComparisonChart({
                   }
                 }
 
-                let finalName = `${pool.name}`;
+                let finalName = pools.find((candidate) => candidate.address === item.graphicalItemId)?.name ?? pool.name;
 
                 const { min, max } = getFeeRange(
                   pool,
@@ -369,6 +366,7 @@ export function PoolsStakingComparisonChart({
             {pools.map((pool) => (
                 <Area
                   key={`${pool.address}-area`}
+                  id={pool.address}
                   yAxisId="left"
                   dataKey={(entry: Entry) => {
                     if (pool.closed && pool.closed <= entry.date) {
