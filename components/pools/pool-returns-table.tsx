@@ -243,7 +243,7 @@ export function PoolReturnsTable({
                       : "—"}
                     {row.warnings.length > 0 ? (
                       <div className="text-xs text-amber-600 dark:text-amber-400">
-                        {row.warnings[0]}
+                        {row.warnings.map((warning) => <div key={warning}>{warning}</div>)}
                       </div>
                     ) : null}
                   </TableCell>

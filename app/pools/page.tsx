@@ -161,7 +161,7 @@ export default async function PoolsPage({
         <Suspense
           fallback={<Skeleton className="h-[300px] w-full rounded-xl" />}
         >
-          <PoolsStakingComparison topPools={topPoolsWithNames} date={selectedDate} />
+          <PoolsStakingComparison topPools={topPoolsWithNames} date={selectedDate} rankedPools={rankedPools} registry={registry} />
         </Suspense>
       </div>
       <div className="px-4 lg:px-6">

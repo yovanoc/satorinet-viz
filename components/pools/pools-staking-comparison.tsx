@@ -1,4 +1,4 @@
-import { mergeKnownPool } from "@/lib/pool-utils";
+import { mergeKnownPool, poolDisplayName } from "@/lib/pool-utils";
 import {
   mostWantedTop,
   type Pool,
@@ -14,9 +14,14 @@ import { getMaxDelegatedStake } from "@/lib/db/queries/predictors/max-delegated-
 import { getPoolHistoricalData } from "@/lib/db/queries/pools/historical-data";
 import { feeDateKey, getPoolFeeSnapshots } from "@/lib/db/queries/pools/fees";
 
+import type { PoolAndDate } from "@/lib/get-pool-and-date-params";
+import type { getLivePools } from "@/lib/satorinet/api";
+
 interface PoolsStakingComparisonProps {
   date: Date;
   topPools: TopPool[];
+  rankedPools: PoolAndDate["rankedPools"];
+  registry: ReturnType<typeof getLivePools>;
 }
 
 async function transformData(
@@ -123,10 +128,7 @@ async function transformAvgDistanceData(
   );
 }
 
-export async function PoolsStakingComparison({
-  date,
-  topPools,
-}: PoolsStakingComparisonProps) {
+async function getComparisonData({ date, topPools }: Pick<PoolsStakingComparisonProps, "date" | "topPools">) {
   "use cache";
   cacheLifeForDate(date);
 
@@ -147,9 +149,20 @@ export async function PoolsStakingComparison({
     transformAvgDistanceData(avgDistanceRaw),
   ]);
 
+  return { topOnes, earningsData, avgDistanceData, fullStakeAmount, satoriPrice };
+}
+
+export async function PoolsStakingComparison({ date, topPools, rankedPools, registry }: PoolsStakingComparisonProps) {
+  const [data, rows] = await Promise.all([getComparisonData({ date, topPools }), registry]);
+  const { topOnes, earningsData, avgDistanceData, fullStakeAmount, satoriPrice } = data;
+  const namedPools = topOnes.map((pool) => {
+    const ranked = rankedPools.find((row) => row.pool_address === pool.address);
+    const name = poolDisplayName(pool.address, ranked?.label_vault_status === "unique" ? ranked.label_vault : null, rows);
+    return { ...pool, name: name ?? `Unknown Pool (${pool.address})` };
+  });
   return (
     <PoolsComparisonTabs
-      pools={topOnes}
+      pools={namedPools}
       earningsData={earningsData}
       avgDistanceData={avgDistanceData}
       fullStakeAmount={fullStakeAmount ?? 0}
