@@ -3,9 +3,8 @@ import { feeDateKey, getPoolFeeSnapshots } from "@/lib/db/queries/pools/fees";
 import { getMaxDelegatedStake } from "@/lib/db/queries/predictors/max-delegated-stake";
 import { getSatoriPriceForDateSafe } from "@/lib/livecoinwatch";
 import { mergeKnownPool, poolDisplayName } from "@/lib/pool-utils";
-import { normalizePoolAddress } from "@/lib/pool-name-index";
-import type { readPoolNameIndex } from "@/lib/pool-name-index-server";
-import type { TopPoolWithName } from "@/lib/get-pool-and-date-params";
+import type { getLivePools } from "@/lib/satorinet/api";
+import type { PoolAndDate, TopPoolWithName } from "@/lib/get-pool-and-date-params";
 import { cacheLifeForDate } from "@/lib/db/cache-utils";
 import {
   PoolReturnsTable,
@@ -15,9 +14,11 @@ import {
 interface PoolReturnsProps {
   topPools: TopPoolWithName[];
   date: Date;
+  rankedPools: PoolAndDate["rankedPools"];
+  registry: ReturnType<typeof getLivePools>;
 }
 
-async function getPoolReturnData({ topPools, date }: PoolReturnsProps) {
+async function getPoolReturnData({ topPools, date }: Pick<PoolReturnsProps, "topPools" | "date">) {
   "use cache";
   cacheLifeForDate(date);
 
@@ -72,24 +73,21 @@ async function getPoolReturnData({ topPools, date }: PoolReturnsProps) {
   return { series, satoriPrice, fullStakeAmount: fullStakeAmount ?? 0 };
 }
 
-export async function PoolReturns({ topPools, date, poolNames }: PoolReturnsProps & {
-  poolNames: ReturnType<typeof readPoolNameIndex>;
-}) {
-  // Keep the optional index out of the financial cache key and resolve labels per request.
-  const [data, names] = await Promise.all([getPoolReturnData({ topPools, date }), poolNames]);
+export async function PoolReturns({ topPools, date, rankedPools, registry }: PoolReturnsProps) {
+  // Registry names and their evidence are display-only, not financial cache inputs.
+  const data = await getPoolReturnData({ topPools, date });
   if (!data) return null;
 
+  const rows = await registry;
   const series = data.series.map((pool) => {
-    const key = normalizePoolAddress(pool.address);
-    const name = key === null ? undefined : names?.[key];
+    const evidence = rankedPools.find((topPool) => topPool.pool_address === pool.address);
     return {
       ...pool,
-      name: name === undefined
-        ? poolDisplayName(
-            pool.address,
-            topPools.find((topPool) => topPool.address === pool.address)?.label_vault
-          ) ?? pool.name
-        : name ?? "Unknown Pool",
+      name: poolDisplayName(
+        pool.address,
+        evidence?.label_vault_status === "unique" ? evidence.label_vault : null,
+        rows
+      ) ?? "Unknown Pool",
     };
   });
 

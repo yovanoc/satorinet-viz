@@ -41,6 +41,7 @@ interface TopPoolsProps {
   pools: Pool[];
   date: Date;
   livePools?: LivePool[];
+  showLiveMetrics: boolean;
 }
 
 const getColumns = (isLive: boolean): TableColumnDef<PoolRow>[] => {
@@ -159,7 +160,7 @@ function MyRow({ row }: { row: TableRowModel<PoolRow> }) {
   );
 }
 
-const TopPools: FC<TopPoolsProps> = ({ pools, livePools }) => {
+const TopPools: FC<TopPoolsProps> = ({ pools, livePools, showLiveMetrics }) => {
   const data: PoolRow[] = pools.map((pool) => {
     const livePool = livePools?.find((p) => addressesEqual(p.address, pool.pool_address));
     return {
@@ -177,8 +178,7 @@ const TopPools: FC<TopPoolsProps> = ({ pools, livePools }) => {
     };
   });
 
-  const isLive = livePools != null && livePools.length > 0;
-  const columns = getColumns(isLive);
+  const columns = getColumns(showLiveMetrics);
 
   const table = useTable({
     features: tableFeatures,

@@ -3,20 +3,24 @@ import { createRequire, Module } from "node:module";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToReadableStream } from "react-dom/server";
-import type { Pool } from "../lib/known_pools";
-import type { PoolNameIndex } from "../lib/pool-name-index";
-import { resolvePoolFee, type FeePool } from "../lib/pool-utils";
-import { buildPoolNameIndex } from "../scripts/pool-name-index-builder";
+import { KNOWN_POOLS, type Pool } from "../lib/known_pools";
+import { poolDisplayName, resolvePoolFee, type FeePool } from "../lib/pool-utils";
+import type { getTopPools } from "../lib/db/queries/contributors";
+import type { LivePool } from "../lib/satorinet/api";
 
 const require = createRequire(import.meta.url);
-
-const address = "0xedEff04f1B58bA671d0ce7a21992c0a18Fe51752";
-const aliasAddress = "0xAbCd000000000000000000000000000000000001";
-const labelVault = "0x8656a54b5570d77d2da7ccc1bc3e927c993def3e";
 const selectedDay = "2026-11-26";
 const requestedDay = "2026-11-27";
 const selectedDate = new Date(`${selectedDay}T00:00:00Z`);
 const dayKey = (date: Date) => date.toISOString().slice(0, 10);
+
+// The Nov. 26 ranked addresses and DB vaults; no audit or chain-link evidence.
+const namaste = ["0xbB28Ce614addF0C80Cfd860fb0138a32A545f4Db", "0x2FadEe6Bab6d8D51DA45B9952348ABfc1e0B5f3D"] as const;
+const kube = ["0xefDDC297F1a6b12416cCBc46e7f91D24d36C4638", "0x3bCABA7c82Bc69be55941c992374bc17934A7111"] as const;
+const syna = ["0xedEff04f1B58bA671d0ce7a21992c0a18Fe51752", "0x8656A54B5570d77D2DA7CCC1bc3E927C993DEF3E"] as const;
+const sato = ["0xF2955d65FeaFb49D218ca53eF0f036c23C9Ac426", "0xc429790EB40791337BE6d5c9212048CC85cD746B"] as const;
+const unnamed = ["0x7eA9218b909eE7379b5EAB3fdB7dCE4e09770620", "0x0000000000000000000000000000000000000abc"] as const;
+const pools = [namaste, kube, syna, sato, unnamed];
 
 function tables(html: string) {
   const result = html.match(/<table\b[\s\S]*?<\/table>/g) ?? [];
@@ -24,8 +28,61 @@ function tables(html: string) {
   return result;
 }
 
-test("both pool tables share the selected-day name index without changing financial inputs", async (t) => {
-  // Stub network/DB boundaries before loading the actual page and table components.
+function registryRow(address: string, pool_name?: string, alias: string | null = null, commission = 0.63): LivePool {
+  return {
+    address, pool_name, alias, commission,
+    worker_count: 8, active_workers: 7, lender_count: 6, total_lent: 5,
+    avg_worker_earnings: 0.04, version: "test-live",
+  };
+}
+
+const registry = [
+  registryRow(namaste[1], "  Namaste Club  ", "Not the primary name"),
+  registryRow(namaste[1].toLowerCase(), "namaste club"),
+  registryRow(kube[1], "kube2"),
+  registryRow(unnamed[1], "x".repeat(81)),
+  registryRow(syna[1], "synapool.com"),
+  registryRow(sato[1], "satorinet-pools.com"),
+  registryRow("0x1111111111111111111111111111111111111111", "Shared Reward"),
+];
+
+function expectLabels(html: string, expected: string[]) {
+  tables(html).forEach((table, i) => {
+    const rows = table.match(/<tr\b[\s\S]*?<\/tr>/g) ?? [];
+    const path = i === 0 ? "/address/" : "/pools/single?pool=";
+    const namedRows = pools.map(([address], index) => {
+      const row = rows.find((row) => row.includes(`href="${path}${address}"`));
+      assert.ok(row, `Missing link to ${address}`);
+      assert.ok(row.includes(`>${expected[index]}<`), `Wrong label for ${address}`);
+      return row;
+    });
+    if (i === 0) assert.deepEqual(rows.slice(1), namedRows, "Top Pools preserves DB ranking");
+  });
+}
+
+test("vault names agree case-insensitively, with curated host aliases scoped to declared addresses", () => {
+  assert.equal(poolDisplayName(syna[0], syna[1], [registryRow(syna[1], "  syNAPOOL  ")]), "Synapool");
+  assert.equal(poolDisplayName(syna[0], syna[1], [registryRow(syna[1], " WWW.Synapool.com ")]), "Synapool");
+  assert.equal(poolDisplayName(syna[0], syna[1], [registryRow(syna[1], "Different Pool")]), undefined);
+  assert.equal(poolDisplayName(syna[0], syna[1], [registryRow(syna[0], "synapool.com")]), undefined);
+  assert.equal(poolDisplayName(syna[0], null, [registryRow(syna[0], "Independent Pool")]), "Independent Pool");
+});
+
+test("zero and malformed keys cannot supply names; valid Evrmore keys match exactly", () => {
+  const evrWallet = "EPLuqZ592JG96kz8a1GCmCNcUAcA9gVikD";
+  const evrVault = "e2BoTwGFNiVkdMSwTCmSxtYKu6d4qVdesK";
+  for (const invalid of ["0X" + "0".repeat(40), "0x1234", `${evrWallet.slice(0, -1)}E`]) {
+    const rows = [registryRow(invalid, "Invalid Address Name")];
+    assert.equal(poolDisplayName(invalid, syna[1], rows), undefined);
+    assert.equal(poolDisplayName(namaste[0], invalid, rows), undefined);
+  }
+  assert.equal(poolDisplayName(evrWallet, evrVault, [registryRow(evrVault, "Evrmore Vault")]), "Evrmore Vault");
+  assert.equal(poolDisplayName(evrWallet, null, [registryRow(evrWallet, "Evrmore Wallet")]), "Evrmore Wallet");
+  assert.equal(poolDisplayName(evrWallet.toLowerCase(), null, [registryRow(evrWallet, "Evrmore Wallet")]), undefined);
+});
+
+test("both pool tables share the registry and use selected-day vault evidence only for names", { timeout: 5000 }, async (t) => {
+  // Stub network/DB boundaries, not the day selection or table components.
   function mockModule(id: string, exports: object) {
     const path = require.resolve(id);
     const original = require.cache[path];
@@ -37,48 +94,54 @@ test("both pool tables share the selected-day name index without changing financ
   }
 
   t.mock.timers.enable({ apis: ["Date"], now: new Date(`${requestedDay}T12:00:00Z`) });
-  const indexMiss = Promise.withResolvers<PoolNameIndex["names"] | undefined>();
-  let index = indexMiss.promise;
-  const readIndex = t.mock.fn((_day: string) => index);
-  mockModule("../lib/pool-name-index-server", { readPoolNameIndex: readIndex });
+  const registryPending = Promise.withResolvers<LivePool[]>();
+  let response = () => registryPending.promise;
+  const getLivePools = t.mock.fn(() => response());
+  mockModule("../lib/satorinet/api", { getLivePools });
 
-  const rows = [
-    { pool_address: address, label_vault: labelVault, total_staking_power: 30, contributor_count: 2 },
-    { pool_address: aliasAddress, label_vault: null, total_staking_power: 20, contributor_count: 1 },
-  ];
+  const rows: Awaited<ReturnType<typeof getTopPools>> = pools.map(([address, vault], i) => ({
+    pool_address: address,
+    label_vault: vault.toLowerCase(),
+    label_vault_status: "unique",
+    total_staking_power: 50 - i * 10,
+    contributor_count: i + 1,
+  }));
   let hasData = true;
+  let selectedDayReads = 0;
+  let refreshedRows = rows;
   mockModule("../lib/db/queries/contributors", {
-    getTopPools: async (date: Date) => hasData && dayKey(date) === selectedDay ? rows : [],
+    getTopPools: async (date: Date) => {
+      if (!hasData || dayKey(date) !== selectedDay) return [];
+      return ++selectedDayReads === 1 ? rows : refreshedRows;
+    },
   });
-  mockModule("../lib/evr/wallet-vault", { getVaultsForWallet: async () => [] });
+  // The old wallet lookup is a financial input, not independent naming evidence.
+  mockModule("../lib/evr/wallet-vault", {
+    getVaultsForWallet: async (address: string) => address === syna[0] ? [syna[1]] : [],
+  });
   mockModule("../lib/db/cache-utils", { cacheLifeForDate: () => {} });
 
   const financialStarted = Promise.withResolvers<void>();
-  const getEarnings = t.mock.fn(async (pools: Pool[], _date: Date, _days: number) => {
+  const getEarnings = t.mock.fn(async (inputs: Pool[], _date: Date, _days: number) => {
     financialStarted.resolve();
-    return pools.map((pool, i) => ({ pool, data: [{ date: selectedDay, earnings_per_staking_power: 0.001 / (i + 1) }] }));
+    return inputs.map((pool, i) => ({ pool, data: [{ date: selectedDay, earnings_per_staking_power: 0.001 / (i + 1) }] }));
   });
-  const getFees = t.mock.fn(async (pools: FeePool[], dates: Date[]) => Object.fromEntries(
+  const getFees = t.mock.fn(async (inputs: FeePool[], dates: Date[]) => Object.fromEntries(
     dates.map((date) => [dayKey(date), Object.fromEntries(
-      pools.map((pool) => [pool.address, resolvePoolFee(pool, date, null)])
+      inputs.map((pool) => [pool.address, resolvePoolFee(pool, date, null)])
     )])
   ));
   mockModule("../lib/db/queries/pools/historical-earnings", { getPoolsHistoricalEarnings: getEarnings });
   mockModule("../lib/db/queries/pools/fees", { feeDateKey: dayKey, getPoolFeeSnapshots: getFees });
   mockModule("../lib/db/queries/predictors/max-delegated-stake", { getMaxDelegatedStake: async () => 1500 });
   mockModule("../lib/livecoinwatch", { getSatoriPriceForDateSafe: async () => 0.18 });
-  const getLivePools = t.mock.fn(async () => [{
-    address: aliasAddress.toLowerCase(), alias: "Live Alias", commission: 0.21,
-    worker_count: 8, active_workers: 7, lender_count: 6, total_lent: 5,
-    avg_worker_earnings: 0.04, version: "test-live",
-  }]);
-  mockModule("../lib/satorinet/api", { getLivePools });
   mockModule("../components/pools/pools-staking-comparison", { PoolsStakingComparison: () => null });
   mockModule("../components/section-cards-pools", { SectionCardsPools: () => null });
   mockModule("../components/date-picker-wrapper", { __esModule: true, default: () => null });
 
   const { default: PoolsPage } = await import("../app/pools/page");
   async function renderPage() {
+    selectedDayReads = 0;
     const page = await PoolsPage({ searchParams: Promise.resolve({ date: requestedDay }) });
     const stream = await renderToReadableStream(createElement(() => page));
     await stream.allReady;
@@ -87,87 +150,73 @@ test("both pool tables share the selected-day name index without changing financ
 
   const pending = renderPage();
   await Promise.race([financialStarted.promise, pending.then(() => assert.fail("Returns did not load"))]);
-  assert.equal(readIndex.mock.callCount(), 1);
-  assert.deepEqual(readIndex.mock.calls[0]?.arguments, [selectedDay]);
-  indexMiss.resolve(undefined);
+  assert.equal(getLivePools.mock.callCount(), 1);
+  registryPending.resolve(registry);
+  const historical = await pending;
+  assert.match(historical, /No data for 2026-11-27 yet — showing the most recent day with data \(2026-11-26\)/);
+  assert.match(historical, /pool names are current, not historical/);
+  expectLabels(historical, ["Namaste Club", "kube2", "Synapool", "Satorinet", "Unknown Pool"]);
+  assert.equal(getLivePools.mock.callCount(), 1);
+  const historicalTables = tables(historical);
+  assert.doesNotMatch(historicalTables[0]!, /Workers \(Live\)|63\.0%/);
+  assert.match(historicalTables[1]!, /Unverified/);
+  assert.match(historicalTables[1]!, /no configured pool fee; fee is not verified/);
 
-  const miss = await pending;
-  assert.match(miss, /No data for 2026-11-27 yet/);
-  const fallbackTables = tables(miss);
-  for (const table of fallbackTables) {
-    assert.match(table, /Synapool/);
-    assert.match(table, /Unknown Pool/);
-  }
-  assert.equal(getLivePools.mock.callCount(), 0);
-  assert.ok(fallbackTables[0]!.includes(`href="/address/${address}"`));
-  assert.ok(fallbackTables[1]!.includes(`href="/pools/single?pool=${address}"`));
-  assert.match(fallbackTables[1]!, /Unverified/);
-  assert.match(fallbackTables[1]!, /no configured pool fee; fee is not verified/);
+  const baseline = historicalTables.map((table) =>
+    table.replace("Namaste Club", "Unknown Pool").replace("kube2", "Unknown Pool")
+  );
+  response = () => new Promise<never>(() => {});
+  assert.deepEqual(tables(await renderPage()), baseline, "both actual tables finish without the stalled registry");
+  response = () => Promise.reject(new Error("registry unavailable"));
+  assert.deepEqual(tables(await renderPage()), baseline, "registry rejection is also optional");
+  const satorinet = KNOWN_POOLS.find(({ name }) => name === "Satorinet")!;
+  const synapool = KNOWN_POOLS.find(({ name }) => name === "Synapool")!;
+  const financialPools = pools.map(([address]) => address === sato[0]
+    ? { ...satorinet, address, vault_address: sato[1] }
+    : address === syna[0]
+      ? { ...synapool, address, vault_address: syna[1] }
+      : { address, name: "Unknown Pool", color: "#888", vault_address: undefined }
+  );
+  assert.deepEqual(getEarnings.mock.calls.map(({ arguments: args }) => args), [
+    [financialPools, selectedDate, 90], [financialPools, selectedDate, 90], [financialPools, selectedDate, 90],
+  ]);
+  assert.deepEqual(getFees.mock.calls.map(({ arguments: args }) => args), [
+    [financialPools, [selectedDate]], [financialPools, [selectedDate]], [financialPools, [selectedDate]],
+  ]);
 
-  index = Promise.resolve({ [address.toLowerCase()]: "Indexed Name" });
-  const warmTables = tables(await renderPage());
-  assert.equal(readIndex.mock.callCount(), 2);
-  assert.deepEqual(readIndex.mock.calls[1]?.arguments, [selectedDay]);
-  assert.deepEqual(warmTables, fallbackTables.map((table) => table.replace("Synapool", "Indexed Name")));
-  const financialPools = [address, aliasAddress].map((address) => ({ address, name: "Unknown Pool", color: "#888", vault_address: undefined }));
-  assert.deepEqual(getEarnings.mock.calls.map((call) => call.arguments), [
-    [financialPools, selectedDate, 90], [financialPools, selectedDate, 90],
-  ]);
-  assert.deepEqual(getFees.mock.calls.map((call) => call.arguments), [
-    [financialPools, [selectedDate]], [financialPools, [selectedDate]],
-  ]);
+  // A second selected-day read would see newer, contradictory evidence for the same raw pool.
+  refreshedRows = rows.map((row, i) => i === 0 ? { ...row, label_vault: null, label_vault_status: "disputed" } : row);
+  response = () => Promise.resolve(registry);
+  expectLabels(await renderPage(), ["Namaste Club", "kube2", "Synapool", "Satorinet", "Unknown Pool"]);
+  assert.equal(selectedDayReads, 1);
+  refreshedRows = rows;
 
   t.mock.timers.setTime(selectedDate.getTime());
-  index = Promise.resolve(undefined);
-  const liveTables = tables(await renderPage());
-  assert.match(liveTables[0]!, /Live Alias/);
-  assert.match(liveTables[0]!, /21\.0%/);
-  assert.doesNotMatch(liveTables[1]!, /Live Alias/);
+  const vaultOnly = tables(await renderPage());
+  assert.match(vaultOnly[0]!, /Workers \(Live\)/);
+  assert.doesNotMatch(vaultOnly[0]!, /63\.0%|test-live/);
 
-  const disputedIndex = buildPoolNameIndex({
-    day: selectedDay,
-    builtAt: `${selectedDay}T00:00:00Z`,
-    curatedPools: [],
-    registryRows: [],
-    auditRows: [],
-    links: [],
-    dbPairs: [
-      { pool_address: address, pool_vault: labelVault },
-      { pool_address: address, pool_vault: null },
-      { pool_address: aliasAddress, pool_vault: labelVault },
-      { pool_address: aliasAddress, pool_vault: null },
-    ],
-  });
-  assert.ok(disputedIndex.ok);
-  index = Promise.resolve(disputedIndex.index.names);
-  const conflictTables = tables(await renderPage());
-  assert.deepEqual(conflictTables, [
-    liveTables[0]!.replace("Synapool", "Unknown Pool").replace("Live Alias", "Unknown Pool"),
-    liveTables[1]!.replace("Synapool", "Unknown Pool"),
-  ]);
-  assert.equal(getLivePools.mock.callCount(), 2);
+  // SQL has rejected the shared vault for both claimants. A direct registry name still works.
+  for (const i of [2, 4]) rows[i] = { ...rows[i]!, label_vault: null, label_vault_status: "disputed" };
+  const conflicts = [
+    ...registry.filter(({ address }) => address !== kube[1]),
+    registryRow(namaste[1], "Competing Namaste"),
+    registryRow(kube[0].toLowerCase(), "", " Live Alias ", 0.21),
+  ];
+  response = () => Promise.resolve(conflicts);
+  expectLabels(await renderPage(), ["Unknown Pool", "Live Alias", "Unknown Pool", "Satorinet", "Unknown Pool"]);
 
-  rows[1]!.label_vault = labelVault;
-  for (const independentName of [undefined, "Independent Pool"]) {
-    const sharedIndex = buildPoolNameIndex({
-      day: selectedDay,
-      builtAt: `${selectedDay}T00:00:00Z`,
-      registryRows: independentName ? [{ address, pool_name: independentName }] : [],
-      auditRows: [],
-      links: [],
-      dbPairs: rows.map(({ pool_address, label_vault }) => ({ pool_address, pool_vault: label_vault })),
-    });
-    assert.ok(sharedIndex.ok);
-    index = Promise.resolve(sharedIndex.index.names);
-    const labels = tables(await renderPage()).map((table) =>
-      [...table.matchAll(/>(Synapool|Unknown Pool|Independent Pool|Live Alias)</g)].map((match) => match[1])
-    );
-    const expected = [independentName ?? "Unknown Pool", "Unknown Pool"];
-    assert.deepEqual(labels, [expected, expected]);
-  }
-  assert.deepEqual(readIndex.mock.calls.map((call) => call.arguments), Array.from({ length: 6 }, () => [selectedDay]));
+  response = () => Promise.resolve([...conflicts, registryRow(syna[0].toLowerCase(), "Independent Pool", null, 0.34)]);
+  const disputed = await renderPage();
+  expectLabels(disputed, ["Unknown Pool", "Live Alias", "Independent Pool", "Satorinet", "Unknown Pool"]);
+  const todayTables = tables(disputed);
+  assert.match(todayTables[0]!, /21\.0%/);
+  assert.match(todayTables[0]!, /34\.0%/);
+  assert.doesNotMatch(todayTables[0]!, /63\.0%/);
+  assert.doesNotMatch(todayTables[1]!, /21\.0%|34\.0%/);
+  assert.equal(getLivePools.mock.callCount(), 7);
 
   hasData = false;
   assert.match(await renderPage(), /No pool data for this day/);
-  assert.equal(readIndex.mock.callCount(), 6);
+  assert.equal(getLivePools.mock.callCount(), 7);
 });

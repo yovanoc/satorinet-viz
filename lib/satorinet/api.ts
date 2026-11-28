@@ -176,6 +176,7 @@ export async function getHolderAggregation(): Promise<HolderAggregation | null> 
 const livePoolSchema = z.object({
   address: z.string(),
   alias: z.nullable(z.string()),
+  pool_name: z.catch(z.nullish(z.string()), undefined),
   /** Live API contract: percentage points (40 means 40%), unlike our fraction contract. */
   commission: z.number(),
   version: z.nullable(z.string()),
