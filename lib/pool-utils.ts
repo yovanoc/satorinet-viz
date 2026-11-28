@@ -1,4 +1,6 @@
+import { address as bitcoinAddress } from "bitcoinjs-lib";
 import { KNOWN_POOLS, type Pool, type StakingFee } from "./known_pools";
+import type { LivePool } from "./satorinet/api";
 
 export type FeeSource = "audit" | "known" | "unknown";
 
@@ -406,17 +408,55 @@ export function findKnownPool(
   );
 }
 
-/** Resolve a display name without treating observed vaults as pool identity. */
-export function poolDisplayName(address: string, labelVault?: string | null): string | undefined {
+function cleanRegistryName(value: string | null | undefined) {
+  const name = value?.trim();
+  return name && name.length <= 80 ? name : undefined;
+}
+
+function isLabelAddress(address: string): boolean {
+  if (isEvmAddress(address)) return !/^0x0{40}$/i.test(address);
+  if (!/^[Ee][1-9A-HJ-NP-Za-km-z]{33}$/.test(address)) return false;
+  try {
+    const { version } = bitcoinAddress.fromBase58Check(address);
+    return version === 0x21 || version === 0x5c; // Evrmore mainnet wallet and script-hash versions.
+  } catch {
+    return false;
+  }
+}
+
+/** Resolve a display name using the raw address and, if verified, its sole vault. */
+export function poolDisplayName(
+  address: string,
+  labelVault?: string | null,
+  registry: readonly Pick<LivePool, "address" | "pool_name" | "alias">[] = [],
+): string | undefined {
+  if (!isLabelAddress(address)) return undefined;
   const known = findKnownPool(address);
   if (known) return known.name;
-  if (!labelVault) return undefined;
-  const matches = KNOWN_POOLS.filter((pool) =>
-    [pool.vault_address, pool.base_vault_address, pool.label_vault_address].some((vault) =>
-      addressesEqual(vault, labelVault)
+
+  const vault = labelVault && isLabelAddress(labelVault) ? labelVault : null;
+  const matches = vault ? KNOWN_POOLS.filter((pool) =>
+    [pool.vault_address, pool.base_vault_address, pool.label_vault_address].some((own) =>
+      addressesEqual(own, vault)
     )
-  );
-  return matches.length === 1 ? matches[0]!.name : undefined;
+  ) : [];
+  // An ambiguous curated vault cannot supply a name, but the raw address still can.
+  const unambiguousVault = matches.length > 1 ? null : vault;
+  const curated = matches.length === 1 ? matches[0] : undefined;
+  const host = URL.parse(curated?.url ?? "")?.hostname.replace(/^www\./, "");
+  const declared = curated ? [...poolAddresses(curated), curated.label_vault_address] : [];
+  let name = curated?.name;
+
+  for (const row of registry) {
+    if (!addressesEqual(row.address, address) && !addressesEqual(row.address, unambiguousVault)) continue;
+    const candidate = cleanRegistryName(row.pool_name) ?? cleanRegistryName(row.alias);
+    if (!candidate) continue;
+    const key = candidate.toLowerCase();
+    if (key.replace(/^www\./, "") === host && declared.some((own) => addressesEqual(own, row.address))) continue;
+    if (name && name.trim().toLowerCase() !== key) return undefined;
+    name ??= candidate;
+  }
+  return name;
 }
 
 /** True when both addresses designate the same pool, whatever their network. */

@@ -1,6 +1,4 @@
 import { addressesEqual, poolDisplayName } from "@/lib/pool-utils";
-import { normalizePoolAddress } from "@/lib/pool-name-index";
-import { readPoolNameIndex } from "@/lib/pool-name-index-server";
 import { PoolsStakingComparison } from "@/components/pools/pools-staking-comparison";
 import { PoolReturns } from "@/components/pools/pool-returns";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,8 +8,7 @@ import { Suspense } from "react";
 import TopPools from "@/components/top-pools";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SectionCardsPools } from "@/components/section-cards-pools";
-import { getPoolAndDate } from "@/lib/get-pool-and-date-params";
-import { getTopPools } from "@/lib/db/queries/contributors";
+import { getPoolAndDate, type PoolAndDate } from "@/lib/get-pool-and-date-params";
 import { getLivePools } from "@/lib/satorinet/api";
 import { normalizeToUTCMidnight, getTodayMidnightUTC } from "@/lib/date";
 import type { Metadata } from "next";
@@ -25,36 +22,57 @@ function ymd(date: Date) {
   return date.toISOString().slice(0, 10);
 }
 
-async function TopPoolsCard({ date, poolNames }: {
+async function getOptionalRegistry(): ReturnType<typeof getLivePools> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      getLivePools(),
+      new Promise<[]>((resolve) => {
+        timer = setTimeout(() => resolve([]), 150);
+      }),
+    ]);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function TopPoolsCard({ date, rankedPools, registry, isToday }: {
   date: Date;
-  poolNames: ReturnType<typeof readPoolNameIndex>;
+  rankedPools: PoolAndDate["rankedPools"];
+  registry: ReturnType<typeof getLivePools>;
+  isToday: boolean;
 }) {
-  const topPools = await getTopPools(date);
-  const isToday = normalizeToUTCMidnight(date).getTime() === getTodayMidnightUTC().getTime();
-  const [names, livePools] = await Promise.all([poolNames, isToday ? getLivePools() : []]);
-  const namedPools = topPools.map((pool) => {
-    const key = normalizePoolAddress(pool.pool_address);
-    const name = key === null ? undefined : names?.[key];
-    return {
-      pool_address: pool.pool_address,
-      total_staking_power: pool.total_staking_power,
-      contributor_count: pool.contributor_count,
-      pool_name: name === undefined
-        ? poolDisplayName(pool.pool_address, pool.label_vault) ||
-          livePools.find((live) => addressesEqual(live.address, pool.pool_address))?.alias ||
-          "Unknown Pool"
-        : name ?? "Unknown Pool",
-    };
-  });
+  const rows = await registry;
+  const namedPools = rankedPools.map((pool) => ({
+    pool_address: pool.pool_address,
+    total_staking_power: pool.total_staking_power,
+    contributor_count: pool.contributor_count,
+    pool_name: poolDisplayName(
+      pool.pool_address,
+      pool.label_vault_status === "unique" ? pool.label_vault : null,
+      rows
+    ) ?? "Unknown Pool",
+  }));
+  const livePools = isToday
+    ? rows.filter((row) => rankedPools.some((pool) => addressesEqual(row.address, pool.pool_address)))
+    : [];
 
   return (
       <Card className="@container/card overflow-hidden">
         <CardHeader>
-          <CardTitle className="font-bold text-2xl">Top {topPools.length} Pools</CardTitle>
+          <CardTitle className="font-bold text-2xl">Top {rankedPools.length} Pools</CardTitle>
         </CardHeader>
         <CardContent className="pt-0">
           <div className="-mx-6">
-            <TopPools key={date.toISOString()} pools={namedPools} date={date} livePools={livePools} />
+            <TopPools
+              key={date.toISOString()}
+              pools={namedPools}
+              date={date}
+              livePools={livePools}
+              showLiveMetrics={isToday && rows.length > 0}
+            />
           </div>
         </CardContent>
       </Card>
@@ -69,7 +87,7 @@ export default async function PoolsPage({
   const params = await searchParams;
   const poolAndDate = await getPoolAndDate(params);
 
-  const { selectedDate, topPoolsWithNames, requestedDate, hasData, didFallback } = poolAndDate;
+  const { selectedDate, rankedPools, topPoolsWithNames, requestedDate, hasData, didFallback } = poolAndDate;
 
   if (!hasData) {
     return (
@@ -95,13 +113,16 @@ export default async function PoolsPage({
     );
   }
 
-  const poolNames = readPoolNameIndex(ymd(selectedDate));
+  const isToday = normalizeToUTCMidnight(selectedDate).getTime() === getTodayMidnightUTC().getTime();
+  const registry = getOptionalRegistry();
 
   return (
     <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6 w-full max-w-[100vw] overflow-x-hidden">
       <PageHeader
         title="Pools"
-        subtitle="Daily staking pools overview — earnings, contributors, and comparisons"
+        subtitle={isToday
+          ? "Daily staking pools overview — earnings, contributors, and comparisons"
+          : "Daily staking pools overview — pool names are current, not historical."}
       >
         <DatePickerWrapper selectedDate={selectedDate} />
       </PageHeader>
@@ -130,7 +151,12 @@ export default async function PoolsPage({
         <Suspense
           fallback={<Skeleton className="h-[300px] w-full rounded-xl" />}
         >
-          <TopPoolsCard date={selectedDate} poolNames={poolNames} />
+          <TopPoolsCard
+            date={selectedDate}
+            rankedPools={rankedPools}
+            registry={registry}
+            isToday={isToday}
+          />
         </Suspense>
         <Suspense
           fallback={<Skeleton className="h-[300px] w-full rounded-xl" />}
@@ -142,7 +168,12 @@ export default async function PoolsPage({
         <Suspense
           fallback={<Skeleton className="h-[300px] w-full rounded-xl" />}
         >
-          <PoolReturns topPools={topPoolsWithNames} date={selectedDate} poolNames={poolNames} />
+          <PoolReturns
+            topPools={topPoolsWithNames}
+            rankedPools={rankedPools}
+            date={selectedDate}
+            registry={registry}
+          />
         </Suspense>
       </div>
     </div>

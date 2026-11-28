@@ -10,6 +10,8 @@ const labelVault = sql<string | null>`case
   else ${dailyContributorAddress.pool_vault}
 end`;
 
+type LabelVaultStatus = "absent" | "unique" | "disputed";
+
 export async function getTopPools(date: Date) {
   "use cache";
   cacheLifeForDate(date);
@@ -34,17 +36,46 @@ export async function getTopPools(date: Date) {
     .limit(30)
     .as("ranked");
 
+  // Materialize reverse claims so the join cannot repeat the same-day scan for each ranked pool.
+  // Distinct raw pool keys (including EVM spelling variants) are separate claimants.
+  const evidence = sql`(
+    with candidates as materialized (
+      select ranked.*,
+        case when first_vault = last_vault then first_vault end as label_vault,
+        first_vault is not null as has_vault
+      from ${ranked}
+      cross join lateral (
+        select min(${labelVault}) as first_vault, max(${labelVault}) as last_vault
+        from ${dailyContributorAddress}
+        where ${dailyContributorAddress.date} = ${date}
+          and ${dailyContributorAddress.pool_address} = ranked.pool_address
+      ) as vaults
+    ), shared_vaults as materialized (
+      select ${labelVault} as vault
+      from ${dailyContributorAddress}
+      where ${dailyContributorAddress.date} = ${date}
+        and ${labelVault} = any (array(select label_vault from candidates where label_vault is not null))
+      group by 1
+      having min(${dailyContributorAddress.pool_address}) <> max(${dailyContributorAddress.pool_address})
+    )
+    select candidates.*, shared_vaults.vault as shared_vault
+    from candidates left join shared_vaults on candidates.label_vault = shared_vaults.vault
+  ) as vault_evidence`;
+
   return db
     .select({
-      pool_address: ranked.pool_address,
-      label_vault: sql<string | null>`(select case when count(distinct ${labelVault}) = 1 then min(${labelVault}) else null end
-        from ${dailyContributorAddress}
-        where ${dailyContributorAddress.date} = ${date} and ${dailyContributorAddress.pool_address} = "ranked"."pool_address")`,
-      total_staking_power: ranked.total_staking_power,
-      contributor_count: ranked.contributor_count,
+      pool_address: sql<string>`pool_address`,
+      label_vault: sql<string | null>`case when shared_vault is null then label_vault end`,
+      label_vault_status: sql<LabelVaultStatus>`case
+        when not has_vault then 'absent'
+        when label_vault is null or shared_vault is not null then 'disputed'
+        else 'unique'
+      end`,
+      total_staking_power: sql<number>`total_staking_power`,
+      contributor_count: sql<number>`contributor_count`,
     })
-    .from(ranked)
-    .orderBy(desc(ranked.total_staking_power))
+    .from(evidence)
+    .orderBy(desc(sql`total_staking_power`))
     .execute();
 }
 
