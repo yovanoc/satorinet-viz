@@ -78,6 +78,16 @@ test("uses a matching audit commission, including an unknown pool", () => {
   assert.equal(applied.result.net, 15.8);
 });
 
+test("unmatched audit rows do not provide a pool fee", () => {
+  const result = resolvePoolFee(
+    { address: "0x1111111111111111111111111111111111111111" },
+    new Date("2026-01-01"),
+    [auditRow(5, "evr-wallet")]
+  );
+  assert.equal(result.source, "unknown");
+  assert.match(result.warning!, /no audit rows for this pool/);
+});
+
 test("enriches address-only known pools before legacy fallback", () => {
   const knownPool = KNOWN_POOLS.find((pool) => pool.name === "Cortex")!;
   const fee = resolvePoolFee({ address: knownPool.address }, DATE, null);
