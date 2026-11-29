@@ -1,6 +1,5 @@
 import { inArray, type AnyColumn, type SQL } from "drizzle-orm";
 import { poolAddressForms } from "@/lib/pool-utils";
-import { identityAddressForms, type PoolIdentity } from "@/lib/pool-identity";
 
 /**
  * Filter a column on every address a pool may be stored under (Evrmore and
@@ -13,8 +12,7 @@ import { identityAddressForms, type PoolIdentity } from "@/lib/pool-identity";
 export function poolAddressIn(
   column: AnyColumn,
   address: string,
-  vaultAddress?: string | null,
-  identities?: readonly PoolIdentity[]
+  vaultAddress?: string | null
 ): SQL {
-  return inArray(column, identities ? identityAddressForms(identities, address, vaultAddress) : poolAddressForms(address, vaultAddress));
+  return inArray(column, poolAddressForms(address, vaultAddress));
 }
