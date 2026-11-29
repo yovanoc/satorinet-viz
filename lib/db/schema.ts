@@ -1,4 +1,19 @@
-import { integer, pgTable, varchar, date, doublePrecision, smallint, timestamp } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { check, integer, pgTable, primaryKey, text, varchar, date, doublePrecision, smallint, timestamp } from "drizzle-orm/pg-core";
+
+// Read-only mapping of the upstream relation; the table has no chain column.
+export const evmAddressLinks = pgTable("evm_address_links", {
+  evm_address: text().notNull(),
+  evr_address: text().notNull(),
+  kind: text().notNull(),
+  confidence: text().notNull(),
+  created_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ name: "evm_address_links_pkey", columns: [table.evm_address, table.kind] }),
+  check("chk_evm_address_links_lowercase", sql`${table.evm_address} = lower(${table.evm_address})`),
+  check("chk_evm_address_links_kind", sql`${table.kind} in ('vault', 'wallet')`),
+  check("chk_evm_address_links_confidence", sql`${table.confidence} in ('certain', 'probable')`),
+]);
 
 export const dailyPredictorAddress = pgTable("daily_predictor_address", {
   id: integer().primaryKey().generatedAlwaysAsIdentity(),
