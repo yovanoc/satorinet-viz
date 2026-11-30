@@ -2,7 +2,7 @@ import { getPoolsHistoricalEarnings } from "@/lib/db/queries/pools/historical-ea
 import { feeDateKey, getPoolFeeSnapshots } from "@/lib/db/queries/pools/fees";
 import { getMaxDelegatedStake } from "@/lib/db/queries/predictors/max-delegated-stake";
 import { getSatoriPriceForDateSafe } from "@/lib/livecoinwatch";
-import { mergeKnownPool, poolDisplayName } from "@/lib/pool-utils";
+import { mergeKnownPool, poolLabel } from "@/lib/pool-utils";
 import type { getLivePools } from "@/lib/satorinet/api";
 import type { PoolAndDate, TopPoolWithName } from "@/lib/get-pool-and-date-params";
 import { cacheLifeForDate } from "@/lib/db/cache-utils";
@@ -79,17 +79,10 @@ export async function PoolReturns({ topPools, date, rankedPools, registry }: Poo
   if (!data) return null;
 
   const rows = await registry;
-  const series = data.series.map((pool) => {
-    const evidence = rankedPools.find((topPool) => topPool.pool_address === pool.address);
-    return {
-      ...pool,
-      name: poolDisplayName(
-        pool.address,
-        evidence?.label_vault_status === "unique" ? evidence.label_vault : null,
-        rows
-      ) ?? "Unknown Pool",
-    };
-  });
+  const series = data.series.map((pool) => ({
+    ...pool,
+    name: poolLabel(pool.address, rankedPools.find((topPool) => topPool.pool_address === pool.address), rows),
+  }));
 
   return <PoolReturnsTable {...data} series={series} />;
 }

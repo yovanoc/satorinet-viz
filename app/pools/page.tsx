@@ -1,7 +1,7 @@
-import { addressesEqual, poolDisplayName } from "@/lib/pool-utils";
+import { matchLivePools, poolLabel } from "@/lib/pool-utils";
 import { PoolsStakingComparison } from "@/components/pools/pools-staking-comparison";
 import { PoolReturns } from "@/components/pools/pool-returns";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import DatePickerWrapper from "@/components/date-picker-wrapper";
 import { PageHeader } from "@/components/page-header";
 import { Suspense } from "react";
@@ -22,13 +22,17 @@ function ymd(date: Date) {
   return date.toISOString().slice(0, 10);
 }
 
+// Covers the registry's own bounded fetch (4s) plus the shared 1.2s request spacing, so a normal
+// cold response is used; only a stalled upstream is dropped, and the page never waits longer.
+const REGISTRY_WAIT_MS = 6_000;
+
 async function getOptionalRegistry(): ReturnType<typeof getLivePools> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       getLivePools(),
       new Promise<[]>((resolve) => {
-        timer = setTimeout(() => resolve([]), 150);
+        timer = setTimeout(() => resolve([]), REGISTRY_WAIT_MS);
       }),
     ]);
   } catch {
@@ -45,24 +49,29 @@ async function TopPoolsCard({ date, rankedPools, registry, isToday }: {
   isToday: boolean;
 }) {
   const rows = await registry;
+  const live = isToday ? matchLivePools(rankedPools, rows) : new Map();
   const namedPools = rankedPools.map((pool) => ({
     pool_address: pool.pool_address,
     total_staking_power: pool.total_staking_power,
     contributor_count: pool.contributor_count,
-    pool_name: poolDisplayName(
-      pool.pool_address,
-      pool.label_vault_status === "unique" ? pool.label_vault : null,
-      rows
-    ) ?? "Unknown Pool",
+    pool_name: poolLabel(pool.pool_address, pool, rows),
+    live: live.get(pool.pool_address),
   }));
-  const livePools = isToday
-    ? rows.filter((row) => rankedPools.some((pool) => addressesEqual(row.address, pool.pool_address)))
-    : [];
+  const liveScope = !isToday
+    ? "Live registry columns are shown only when the selected day is today (UTC)."
+    : rows.length === 0
+      ? "Live registry columns are hidden: the satorinet.io pool registry is unavailable."
+      : live.size === 0
+        ? "Live registry columns are hidden: no registry entry matches these pools."
+        : `Live columns are the current satorinet.io registry snapshot (${live.size} of ${rankedPools.length} pools listed); n/a means not listed.`;
 
   return (
       <Card className="@container/card overflow-hidden">
         <CardHeader>
           <CardTitle className="font-bold text-2xl">Top {rankedPools.length} Pools</CardTitle>
+          <CardDescription>
+            Staking power and contributors are the {ymd(date)} UTC snapshot. {liveScope}
+          </CardDescription>
         </CardHeader>
         <CardContent className="pt-0">
           <div className="-mx-6">
@@ -70,8 +79,7 @@ async function TopPoolsCard({ date, rankedPools, registry, isToday }: {
               key={date.toISOString()}
               pools={namedPools}
               date={date}
-              livePools={livePools}
-              showLiveMetrics={isToday && rows.length > 0}
+              showLiveMetrics={live.size > 0}
             />
           </div>
         </CardContent>
@@ -121,7 +129,7 @@ export default async function PoolsPage({
       <PageHeader
         title="Pools"
         subtitle={isToday
-          ? "Daily staking pools overview — earnings, contributors, and comparisons"
+          ? `Daily staking pools overview for ${ymd(selectedDate)} UTC — earnings, contributors, and comparisons`
           : "Daily staking pools overview — pool names are current, not historical."}
       >
         <DatePickerWrapper selectedDate={selectedDate} />

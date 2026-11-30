@@ -27,8 +27,8 @@ test("unverified fees disclose the unchanged net calculation without claiming a 
     series: [{ address: "unknown-pool", name: "Unknown", days: [{ date: "2026-09-19", eps: 0.001, fee }] }],
     satoriPrice: 0.18, fullStakeAmount: 1500,
   }));
-  assert.doesNotMatch(html, /using configured pool fee/);
-  assert.match(html, /no commission was deducted/i);
+  assert.doesNotMatch(html, /using configured fee/);
+  assert.match(html, /no commission deducted/i);
   assert.match(html, /net is not verified/i);
 });
 
@@ -45,17 +45,17 @@ test("configured fallback, missing fee, and audited zero render distinctly", () 
   const configuredHtml = render(configured);
   assert.equal(configured.source, "known");
   assert.match(configuredHtml, /Configured 30%/);
-  assert.match(configuredHtml, /using configured pool fee/);
-  assert.doesNotMatch(configuredHtml, /no configured pool fee|no commission was deducted/);
+  assert.match(configuredHtml, /using configured fee/);
+  assert.doesNotMatch(configuredHtml, /no configured fee|no commission deducted/);
   const missingHtml = render(missing);
   assert.match(missingHtml, /Unverified/);
-  assert.match(missingHtml, /no configured pool fee/);
-  assert.match(missingHtml, /no commission was deducted.*Net is not verified/i);
+  assert.match(missingHtml, /no configured fee/);
+  assert.match(missingHtml, /no commission deducted, so net is not verified/i);
   const zeroHtml = render(zero);
   assert.equal(zero.source, "audit");
   assert.equal(zero.warning, undefined);
   assert.match(zeroHtml, /Audit 0%/);
-  assert.doesNotMatch(zeroHtml, /Unverified|no commission was deducted|using configured pool fee/);
+  assert.doesNotMatch(zeroHtml, /Unverified|no commission deducted|using configured fee/);
 
   const mixed = renderToStaticMarkup(createElement(PoolReturnsTable, {
     series: [{ address, name: "Fixture", days: [
@@ -64,6 +64,21 @@ test("configured fallback, missing fee, and audited zero render distinctly", () 
     ] }], satoriPrice: 1, fullStakeAmount: 1,
   }));
   assert.match(mixed, /Mixed/);
-  assert.match(mixed, /using configured pool fee/);
-  assert.match(mixed, /no commission was deducted.*Net is not verified/i);
+  assert.match(mixed, /using configured fee/);
+  assert.match(mixed, /no commission deducted, so net is not verified/i);
+});
+
+test("repeated days collapse into one accessible per-pool disclosure that keeps the uncertainty visible", () => {
+  const address = "0x5D00e701438E411c5566a36C16A02D8b1415fB3D";
+  const fee = resolvePoolFee({ address }, new Date("2026-10-31T00:00:00Z"), null);
+  const days = ["2026-10-30", "2026-10-31", "2026-11-01"].map((date) => ({ date, eps: 0.001, fee }));
+  const html = renderToStaticMarkup(createElement(PoolReturnsTable, {
+    series: [{ address, name: "Unknown Pool", days }], satoriPrice: 1, fullStakeAmount: 1,
+  }));
+  assert.equal(html.match(/<details/g)?.length, 1);
+  assert.equal(html.split(fee.warning!).length - 1, 1, "one entry per pool and reason, not per day");
+  assert.match(html, /<summary[^>]*>Fee not verified for 1 pool; net returns unverified — details<\/summary>/);
+  assert.match(html, /Net not verified/);
+  assert.ok(!fee.warning!.includes(address));
+  assert.ok(html.includes(`<code class="break-all">${address}</code>`), "full address stays in the details");
 });

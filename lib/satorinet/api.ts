@@ -44,12 +44,15 @@ function isHistorical(date: Date): boolean {
   return normalizeToUTCMidnight(date).getTime() < getTodayMidnightUTC().getTime();
 }
 
+type RequestBounds = { timeout: number; retry: { limit: number } };
+
 async function fetchParsed<T>(
   path: string,
   schema: z.ZodMiniType<T>,
-  searchParams?: Record<string, string>
+  searchParams?: Record<string, string>,
+  bounds?: RequestBounds
 ): Promise<T> {
-  const res = await limiter.schedule(() => client.get(path, { searchParams }).json());
+  const res = await limiter.schedule(() => client.get(path, { searchParams, ...bounds }).json());
   return schema.parse(res);
 }
 
@@ -62,13 +65,14 @@ const RAW_TTL = 60 * 60 * 26; // survives a full day of warmer failures
 
 async function fetchParsedWithFallback<T>(
   path: string,
-  schema: z.ZodMiniType<T>
+  schema: z.ZodMiniType<T>,
+  bounds?: RequestBounds
 ): Promise<T> {
   const rawKey = `satorinet:raw:${path}`;
 
   let data: T;
   try {
-    data = await fetchParsed(path, schema);
+    data = await fetchParsed(path, schema, undefined, bounds);
   } catch (requestError) {
     try {
       const raw = await redis.get(rawKey);
@@ -83,6 +87,14 @@ async function fetchParsedWithFallback<T>(
   void redis.setex(rawKey, RAW_TTL, JSON.stringify(data)).catch(() => undefined);
   return data;
 }
+
+/**
+ * Optional page decorations (pool registry, live price) must not wait on upstream: one attempt,
+ * bounded well below the shared client's 30s x 4 attempts, then the Redis copy. Retries run inside
+ * the single limiter slot, so an unbounded one would also hold every other request behind it.
+ * The /pools page waits slightly longer than this.
+ */
+const OPTIONAL_BOUNDS: RequestBounds = { timeout: 4_000, retry: { limit: 0 } };
 
 // ---------------------------------------------------------------------------
 // /api/satori-price — live price (no history)
@@ -99,7 +111,7 @@ export type SatoriPrice = z.infer<typeof satoriPriceSchema>;
 async function getSatoriPriceLiveCached(): Promise<SatoriPrice> {
   "use cache";
   cacheLife("hours");
-  return fetchParsedWithFallback("satori-price", satoriPriceSchema);
+  return fetchParsedWithFallback("satori-price", satoriPriceSchema, OPTIONAL_BOUNDS);
 }
 
 export async function getSatoriPriceLive(): Promise<SatoriPrice | null> {
@@ -198,7 +210,7 @@ const livePoolsResponseSchema = z.object({ pools: z.array(livePoolSchema) });
 async function getLivePoolsCached(): Promise<LivePool[]> {
   "use cache";
   cacheLife("hours");
-  return (await fetchParsedWithFallback("pools", livePoolsResponseSchema)).pools.map(
+  return (await fetchParsedWithFallback("pools", livePoolsResponseSchema, OPTIONAL_BOUNDS)).pools.map(
     normalizeLivePool
   );
 }

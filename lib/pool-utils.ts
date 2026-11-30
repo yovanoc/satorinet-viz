@@ -24,6 +24,8 @@ export type ResolvedPoolFee = {
 };
 
 export type AuditCommissionRow = {
+  /** Base-era audit CSVs carry the pool's raw wallet here; absent in older cached rows. */
+  pool_alias?: string | null;
   pool_wallet: string;
   pool_vault: string | null;
   /** Audit API contract: percentage points (40 means 40%), not a fraction. */
@@ -44,14 +46,31 @@ export function getAuditCommissionForPool(
     return { status: "unavailable", reason: "no audit rows for the requested date" };
   }
 
-  const matchingRows = rows.filter(
+  const walletRows = rows.filter(
     (row) =>
       isSamePool(row.pool_wallet, poolAddress) ||
       (poolVault !== undefined && isSamePool(row.pool_vault, poolVault))
   );
+  // The financial key is the audit alias, never its pool_wallet, for Base-era pools.
+  // A blank alias is not an identity: it is shared by unrelated pools in some dated files.
+  const aliasRows = rows.filter(
+    (row) => Boolean(row.pool_alias) && isSamePool(row.pool_alias, poolAddress)
+  );
+  const matchingRows = [...new Set([...walletRows, ...aliasRows])];
 
   if (matchingRows.length === 0) {
     return { status: "unavailable", reason: "no audit rows for this pool" };
+  }
+
+  // An alias match is only safe when that day's rows agree on a single pool wallet.
+  if (
+    aliasRows.length > 0 &&
+    matchingRows.some((row) => !addressesEqual(row.pool_wallet, matchingRows[0]!.pool_wallet))
+  ) {
+    return {
+      status: "invalid",
+      reason: "audit alias and wallet identify different pool rows",
+    };
   }
 
   const commissions = matchingRows.map((row) => row.pool_commission);
@@ -115,7 +134,9 @@ export function resolvePoolFee(
   }
 
   const legacy = enrichedPool ? getPoolFeesForDate(enrichedPool, date) : null;
-  const warning = `Pool ${enrichedPool?.address ?? "unknown"}: Audit commission ${audit.reason}; using configured pool fee.`;
+  // Warnings stay address-free; displays group them per pool.
+  const unverified = (detail: string) =>
+    `Fee not verified (${detail}); no commission deducted, so net is not verified.`;
   if (legacy) {
     return {
       source: "known",
@@ -128,7 +149,9 @@ export function resolvePoolFee(
             reason,
           }))
         : [],
-      warning: legacy.fees ? warning : `Pool ${enrichedPool?.address ?? "unknown"}: Audit commission ${audit.reason}; configured entry has no pool fee; fee is not verified. No commission was deducted on unverified days; Net is not verified for those days.`,
+      warning: legacy.fees
+        ? `Audit commission unavailable (${audit.reason}); using configured fee.`
+        : unverified(`${audit.reason}; configured entry has no pool fee`),
     };
   }
 
@@ -137,8 +160,8 @@ export function resolvePoolFee(
     fees: null,
     temporaryReductions: [],
     warning: pool
-      ? `Pool ${enrichedPool?.address ?? "unknown"}: Audit commission ${audit.reason}; no configured pool fee; fee is not verified. No commission was deducted on unverified days; Net is not verified for those days.`
-      : "No valid audit or configured pool fee; fee is not verified. No commission was deducted on unverified days; Net is not verified for those days.",
+      ? unverified(`${audit.reason}; no configured fee`)
+      : unverified("no valid audit or configured fee"),
   };
 }
 
@@ -457,6 +480,54 @@ export function poolDisplayName(
     name ??= candidate;
   }
   return name;
+}
+
+/**
+ * What every /pools surface shows for a pool: its verified name, else a label
+ * that tells unnamed pools apart by address. Never a guessed name.
+ */
+export function poolLabel(
+  address: string,
+  evidence: { label_vault: string | null; label_vault_status: string } | undefined,
+  registry: Parameters<typeof poolDisplayName>[2],
+): string {
+  const vault = evidence?.label_vault_status === "unique" ? evidence.label_vault : null;
+  return poolDisplayName(address, vault, registry)
+    ?? `Unknown Pool ${address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address}`;
+}
+
+type LiveJoinPool = {
+  pool_address: string;
+  label_vault?: string | null;
+  label_vault_status?: "absent" | "unique" | "disputed";
+};
+
+/**
+ * Joins ranked pools to the live registry. The registry keys pools by vault while
+ * ranked rows are keyed by wallet (its total_lent equals the ranked staking power),
+ * so a row joins through the raw address, the selected day's unique vault, or the
+ * curated pool's own addresses. Zero or several candidate rows, or a row claimed by
+ * several pools, are unmatched: an ambiguous join must read as unavailable.
+ */
+export function matchLivePools<T extends LiveJoinPool>(
+  pools: readonly T[],
+  registry: readonly LivePool[],
+): Map<string, LivePool> {
+  const claims = new Map<LivePool, string[]>();
+  for (const pool of pools) {
+    const vault = pool.label_vault_status === "unique" ? pool.label_vault : null;
+    const known = findKnownPool(pool.pool_address, vault);
+    const keys = [
+      pool.pool_address,
+      vault,
+      ...(known ? [...poolAddresses(known), known.label_vault_address] : []),
+    ].filter((key): key is string => Boolean(key) && isLabelAddress(key!));
+    const rows = registry.filter((row) => keys.some((key) => addressesEqual(row.address, key)));
+    if (rows.length === 1) claims.set(rows[0]!, [...(claims.get(rows[0]!) ?? []), pool.pool_address]);
+  }
+  const matched = new Map<string, LivePool>();
+  for (const [row, claimants] of claims) if (claimants.length === 1) matched.set(claimants[0]!, row);
+  return matched;
 }
 
 /** True when both addresses designate the same pool, whatever their network. */

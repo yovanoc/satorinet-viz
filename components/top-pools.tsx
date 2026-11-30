@@ -10,7 +10,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { addressesEqual } from "@/lib/pool-utils";
 import { flexRender, useTable } from "@tanstack/react-table";
 import {
   tableFeatures,
@@ -25,27 +24,38 @@ interface Pool {
   pool_name: string;
   total_staking_power: number;
   contributor_count: number;
-}
-
-interface PoolRow extends Pool {
-  active_workers?: number;
-  worker_count?: number;
-  lender_count?: number;
-  total_lent?: number;
-  avg_worker_earnings?: number;
-  commission?: number;
-  version?: string | null;
+  /** Registry entry joined to this ranked pool; absent when it is not listed (or ambiguous). */
+  live?: LivePool;
 }
 
 interface TopPoolsProps {
   pools: Pool[];
   date: Date;
-  livePools?: LivePool[];
   showLiveMetrics: boolean;
 }
 
-const getColumns = (isLive: boolean): TableColumnDef<PoolRow>[] => {
-  const cols: TableColumnDef<PoolRow>[] = [
+/** Registry values are real zeros; a missing registry entry is "n/a", never 0. */
+function Na({ reason }: { reason: string }) {
+  return (
+    <span className="text-muted-foreground" title={reason}>
+      n/a
+    </span>
+  );
+}
+
+const NOT_LISTED = "Not listed in the live satorinet.io pool registry";
+
+function liveCell(pool: Pool, render: (live: LivePool) => string | number | null) {
+  const value = pool.live ? render(pool.live) : null;
+  return (
+    <div className="text-right tabular-nums">
+      {value ?? <Na reason={pool.live ? "Not reported by the registry" : NOT_LISTED} />}
+    </div>
+  );
+}
+
+const getColumns = (isLive: boolean): TableColumnDef<Pool>[] => {
+  const cols: TableColumnDef<Pool>[] = [
     {
       accessorKey: "pool",
       header: "Pool",
@@ -88,56 +98,35 @@ const getColumns = (isLive: boolean): TableColumnDef<PoolRow>[] => {
       {
         accessorKey: "workers",
         header: () => <div className="text-right">Workers (Live)</div>,
-        cell: ({ row }) => (
-          <div className="text-right tabular-nums">
-            {row.original.active_workers ?? "-"} / {row.original.worker_count ?? "-"}
-          </div>
-        ),
+        cell: ({ row }) =>
+          liveCell(row.original, (live) => `${live.active_workers} / ${live.worker_count}`),
       },
       {
         accessorKey: "lender_count",
         header: () => <div className="text-right">Lenders (Live)</div>,
-        cell: ({ row }) => (
-          <div className="text-right tabular-nums">
-            {row.original.lender_count ?? "-"}
-          </div>
-        ),
+        cell: ({ row }) => liveCell(row.original, (live) => live.lender_count),
       },
       {
         accessorKey: "total_lent",
         header: () => <div className="text-right">Total Lent (Live)</div>,
-        cell: ({ row }) => (
-          <div className="text-right tabular-nums">
-            {row.original.total_lent != null ? formatSatori(row.original.total_lent) : "-"}
-          </div>
-        ),
+        cell: ({ row }) => liveCell(row.original, (live) => formatSatori(live.total_lent)),
       },
       {
         accessorKey: "avg_worker_earnings",
         header: () => <div className="text-right whitespace-nowrap">Avg Earnings (Live)</div>,
-        cell: ({ row }) => (
-          <div className="text-right tabular-nums">
-            {row.original.avg_worker_earnings != null ? `${formatSatori(row.original.avg_worker_earnings)}/d` : "-"}
-          </div>
-        ),
+        cell: ({ row }) =>
+          liveCell(row.original, (live) => `${formatSatori(live.avg_worker_earnings)}/d`),
       },
       {
         accessorKey: "commission",
         header: () => <div className="text-right">Fee (Live)</div>,
-        cell: ({ row }) => (
-          <div className="text-right tabular-nums">
-            {row.original.commission != null ? `${(row.original.commission * 100).toFixed(1)}%` : "-"}
-          </div>
-        ),
+        cell: ({ row }) =>
+          liveCell(row.original, (live) => `${(live.commission * 100).toFixed(1)}%`),
       },
       {
         accessorKey: "version",
         header: () => <div className="text-right">Version (Live)</div>,
-        cell: ({ row }) => (
-          <div className="text-right tabular-nums">
-            {row.original.version ?? "-"}
-          </div>
-        ),
+        cell: ({ row }) => liveCell(row.original, (live) => live.version),
       }
     );
   }
@@ -145,7 +134,7 @@ const getColumns = (isLive: boolean): TableColumnDef<PoolRow>[] => {
   return cols;
 };
 
-function MyRow({ row }: { row: TableRowModel<PoolRow> }) {
+function MyRow({ row }: { row: TableRowModel<Pool> }) {
   return (
     <TableRow
       data-state={row.getIsSelected() && "selected"}
@@ -160,29 +149,12 @@ function MyRow({ row }: { row: TableRowModel<PoolRow> }) {
   );
 }
 
-const TopPools: FC<TopPoolsProps> = ({ pools, livePools, showLiveMetrics }) => {
-  const data: PoolRow[] = pools.map((pool) => {
-    const livePool = livePools?.find((p) => addressesEqual(p.address, pool.pool_address));
-    return {
-      pool_name: pool.pool_name,
-      pool_address: pool.pool_address,
-      total_staking_power: pool.total_staking_power,
-      contributor_count: pool.contributor_count,
-      active_workers: livePool?.active_workers,
-      worker_count: livePool?.worker_count,
-      lender_count: livePool?.lender_count,
-      total_lent: livePool?.total_lent,
-      avg_worker_earnings: livePool?.avg_worker_earnings,
-      commission: livePool?.commission,
-      version: livePool?.version,
-    };
-  });
-
+const TopPools: FC<TopPoolsProps> = ({ pools, showLiveMetrics }) => {
   const columns = getColumns(showLiveMetrics);
 
   const table = useTable({
     features: tableFeatures,
-    data,
+    data: pools,
     columns,
     getRowId: (row) => row.pool_address,
   });

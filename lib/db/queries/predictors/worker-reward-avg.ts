@@ -11,6 +11,8 @@ export async function getWorkerRewardAverage(date: Date) {
     .select({
       reward_avg: sql<number>`avg(${dailyPredictorAddress.reward})`,
       sum_rewards: sql<number>`sum(${dailyPredictorAddress.reward})`,
+      /** Predictor rows recorded for the day; zero means no evidence at all, not zero rewards. */
+      row_count: sql<number>`count(*)`,
       avg_distance: sql<number>`avg(${dailyPredictorAddress.score})`,
     })
     .from(dailyPredictorAddress)

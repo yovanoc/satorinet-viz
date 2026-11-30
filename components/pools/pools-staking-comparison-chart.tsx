@@ -27,6 +27,7 @@ import {
   getFeeRange,
 } from "@/lib/pool-utils";
 import { ChartConfig, ChartContainer } from "@/components/ui/chart";
+import { collectFeeWarnings, FeeWarnings } from "./fee-warning";
 // import { useIsMobile } from "@/hooks/use-mobile";
 
 const chartConfig = {
@@ -142,20 +143,19 @@ export function PoolsStakingComparisonChart({
               Received + Pool&apos;s Own Staking Power)
             </div>
           </div>
-          {Array.from(
-            new Set(
-              data.flatMap((entry) =>
-                Object.values(entry.poolEarnings)
-                  .map(({ fees }) => fees.warning)
-                  .filter((warning): warning is string => Boolean(warning))
-              )
-            )
-          ).map((warning) => (
-            <div key={warning} className="mt-2 text-amber-600 dark:text-amber-400">
-              Fee warning: {warning}
-            </div>
-          ))}
         </CardDescription>
+        <FeeWarnings
+          items={collectFeeWarnings(
+            data.flatMap((entry) =>
+              Object.entries(entry.poolEarnings).map(([address, { fees }]) => ({
+                name: pools.find((pool) => pool.address === address)?.name ?? address,
+                address,
+                warning: fees.warning,
+                feeVerified: fees.fees !== null,
+              }))
+            )
+          )}
+        />
       </CardHeader>
       <CardContent className="px-2 pt-4 sm:px-6 sm:pt-6">
         <ChartContainer

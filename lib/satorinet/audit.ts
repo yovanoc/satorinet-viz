@@ -37,6 +37,8 @@ export interface AuditStakerRow {
   lender_wallet: string;
   lender_vault: string | null;
   lender_reward: string | null;
+  /** Base-era audits publish the pool's raw wallet here; pool_wallet is its distinct payout wallet. */
+  pool_alias: string | null;
   pool_wallet: string;
   pool_vault: string | null;
   pool_reward: string | null;
@@ -172,6 +174,7 @@ export const parseAuditStakerRow = (r: Record<string, string>): AuditStakerRow =
   lender_wallet: r.lender_wallet!,
   lender_vault: str(r.lender_vault!),
   lender_reward: str(r.lender_reward!),
+  pool_alias: str(r.pool_alias ?? ""),
   pool_wallet: r.pool_wallet!,
   pool_vault: str(r.pool_vault!),
   pool_reward: str(r.pool_reward!),
