@@ -88,6 +88,14 @@ async function fetchParsedWithFallback<T>(
   return data;
 }
 
+/**
+ * Optional page decorations (pool registry, live price) must not wait on upstream: one attempt,
+ * bounded well below the shared client's 30s x 4 attempts, then the Redis copy. Retries run inside
+ * the single limiter slot, so an unbounded one would also hold every other request behind it.
+ * The /pools page waits slightly longer than this.
+ */
+const OPTIONAL_BOUNDS: RequestBounds = { timeout: 4_000, retry: { limit: 0 } };
+
 // ---------------------------------------------------------------------------
 // /api/satori-price — live price (no history)
 // ---------------------------------------------------------------------------
@@ -103,7 +111,7 @@ export type SatoriPrice = z.infer<typeof satoriPriceSchema>;
 async function getSatoriPriceLiveCached(): Promise<SatoriPrice> {
   "use cache";
   cacheLife("hours");
-  return fetchParsedWithFallback("satori-price", satoriPriceSchema);
+  return fetchParsedWithFallback("satori-price", satoriPriceSchema, OPTIONAL_BOUNDS);
 }
 
 export async function getSatoriPriceLive(): Promise<SatoriPrice | null> {
@@ -199,16 +207,10 @@ function normalizeLivePool(pool: RawLivePool): LivePool {
 
 const livePoolsResponseSchema = z.object({ pools: z.array(livePoolSchema) });
 
-/**
- * The registry decorates a page that must not wait on it: one attempt, bounded well below the
- * shared client's 30s x 4 attempts, then the Redis copy. The page waits slightly longer than this.
- */
-const LIVE_POOLS_BOUNDS: RequestBounds = { timeout: 4_000, retry: { limit: 0 } };
-
 async function getLivePoolsCached(): Promise<LivePool[]> {
   "use cache";
   cacheLife("hours");
-  return (await fetchParsedWithFallback("pools", livePoolsResponseSchema, LIVE_POOLS_BOUNDS)).pools.map(
+  return (await fetchParsedWithFallback("pools", livePoolsResponseSchema, OPTIONAL_BOUNDS)).pools.map(
     normalizeLivePool
   );
 }
