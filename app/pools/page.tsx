@@ -54,7 +54,7 @@ async function TopPoolsCard({ date, rankedPools, registry, isToday }: {
     pool_address: pool.pool_address,
     total_staking_power: pool.total_staking_power,
     contributor_count: pool.contributor_count,
-    pool_name: poolLabel(pool.pool_address, pool, rows),
+    pool_name: poolLabel(pool.pool_address, pool, rows, rankedPools),
     live: live.get(pool.pool_address),
   }));
   const liveScope = !isToday

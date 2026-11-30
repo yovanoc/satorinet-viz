@@ -12,7 +12,7 @@ const today = "2026-11-30";
 const past = "2026-11-26";
 const dayKey = (date: Date) => date.toISOString().slice(0, 10);
 
-// Raw key first, DB vault second. 5D00 is the unnamed operator vault from the Nov. 30 registry.
+// Raw key first, DB vault second. 5D00 is Cortex (same-key curated); the Nov. 30 registry lists its vault with no name.
 const synapool = ["0xedEff04f1B58bA671d0ce7a21992c0a18Fe51752", "0x8656A54B5570d77D2DA7CCC1bc3E927C993DEF3E"] as const;
 const unnamedA = ["0x5D00e701438E411c5566a36C16A02D8b1415fB3D", "0x4D2Be8bAe67F37DBdf18962De6e8938445f8DD49"] as const;
 const unnamedB = ["0x7eA9218b909eE7379b5EAB3fdB7dCE4e09770620", "0x0000000000000000000000000000000000000abc"] as const;
@@ -86,7 +86,7 @@ test("/pools shows distinct names, dated audited fees and honest live metrics to
   const [top, returns] = html.match(/<table\b[\s\S]*?<\/table>/g)!;
 
   // 1. Names: verified name, else distinct address labels linking the raw address in both tables.
-  const labelA = "Unknown Pool 0x5D00…fB3D";
+  const labelA = "Cortex"; // inferred display label only; its fee and registry join stay unverified/unchanged below
   const labelB = "Unknown Pool 0x7eA9…0620";
   for (const [table, path] of [[top!, "/address/"], [returns!, "/pools/single?pool="]] as const) {
     for (const [address, label] of [[synapool[0], "Synapool"], [unnamedA[0], labelA], [unnamedB[0], labelB]]) {

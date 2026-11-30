@@ -69,7 +69,7 @@ test("configured fallback, missing fee, and audited zero render distinctly", () 
 });
 
 test("repeated days collapse into one accessible per-pool disclosure that keeps the uncertainty visible", () => {
-  const address = "0x5D00e701438E411c5566a36C16A02D8b1415fB3D";
+  const address = "0x7eA9218b909eE7379b5EAB3fdB7dCE4e09770620";
   const fee = resolvePoolFee({ address }, new Date("2026-10-31T00:00:00Z"), null);
   const days = ["2026-10-30", "2026-10-31", "2026-11-01"].map((date) => ({ date, eps: 0.001, fee }));
   const html = renderToStaticMarkup(createElement(PoolReturnsTable, {

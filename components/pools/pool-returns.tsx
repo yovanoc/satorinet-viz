@@ -81,7 +81,7 @@ export async function PoolReturns({ topPools, date, rankedPools, registry }: Poo
   const rows = await registry;
   const series = data.series.map((pool) => ({
     ...pool,
-    name: poolLabel(pool.address, rankedPools.find((topPool) => topPool.pool_address === pool.address), rows),
+    name: poolLabel(pool.address, rankedPools.find((topPool) => topPool.pool_address === pool.address), rows, rankedPools),
   }));
 
   return <PoolReturnsTable {...data} series={series} />;

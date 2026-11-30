@@ -157,7 +157,7 @@ export async function PoolsStakingComparison({ date, topPools, rankedPools, regi
   const { topOnes, earningsData, avgDistanceData, fullStakeAmount, satoriPrice } = data;
   const namedPools = topOnes.map((pool) => ({
     ...pool,
-    name: poolLabel(pool.address, rankedPools.find((row) => row.pool_address === pool.address), rows),
+    name: poolLabel(pool.address, rankedPools.find((row) => row.pool_address === pool.address), rows, rankedPools),
   }));
   return (
     <PoolsComparisonTabs
