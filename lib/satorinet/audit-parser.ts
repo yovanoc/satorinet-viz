@@ -12,6 +12,7 @@ export function auditDateParam(date: Date): string {
 }
 
 export function parsedAuditCacheKey(kind: AuditKind, date: Date): string {
-  const version = kind === "stakers" ? ":v2" : "";
+  // v3 rows retain pool_alias; v2 rows lack it and cannot be matched by alias.
+  const version = kind === "stakers" ? ":v3" : "";
   return `satorinet:audit:${kind}${version}:${auditDateParam(date)}`;
 }

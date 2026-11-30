@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToReadableStream } from "react-dom/server";
 import { KNOWN_POOLS, type Pool } from "../lib/known_pools";
-import { poolDisplayName, resolvePoolFee, type FeePool } from "../lib/pool-utils";
+import { poolDisplayName, poolLabel, resolvePoolFee, type FeePool } from "../lib/pool-utils";
 import type { getTopPools } from "../lib/db/queries/contributors";
 import type { LivePool } from "../lib/satorinet/api";
 
@@ -21,6 +21,7 @@ const syna = ["0xedEff04f1B58bA671d0ce7a21992c0a18Fe51752", "0x8656A54B5570d77D2
 const sato = ["0xF2955d65FeaFb49D218ca53eF0f036c23C9Ac426", "0xc429790EB40791337BE6d5c9212048CC85cD746B"] as const;
 const unnamed = ["0x7eA9218b909eE7379b5EAB3fdB7dCE4e09770620", "0x0000000000000000000000000000000000000abc"] as const;
 const pools = [namaste, kube, syna, sato, unnamed];
+const unknown = (address: string) => `Unknown Pool ${address.slice(0, 6)}…${address.slice(-4)}`;
 
 function tables(html: string) {
   const result = html.match(/<table\b[\s\S]*?<\/table>/g) ?? [];
@@ -68,6 +69,19 @@ test("vault names agree case-insensitively, with curated host aliases scoped to 
   assert.equal(poolDisplayName(syna[0], null, [registryRow(syna[0], "Independent Pool")]), "Independent Pool");
 });
 
+test("unnamed pools get distinct address labels, never an invented name", () => {
+  // Nov. 30 2026 official registry: this operator vault is listed with null pool_name and alias.
+  const top = "0x5D00e701438E411c5566a36C16A02D8b1415fB3D";
+  const vault = "0x4D2Be8bAe67F37DBdf18962De6e8938445f8DD49";
+  const unnamedRow = { address: vault, pool_name: null, alias: null } as unknown as LivePool;
+  const evidence = { label_vault: vault.toLowerCase(), label_vault_status: "unique" };
+  assert.equal(poolLabel(top, evidence, [unnamedRow]), "Unknown Pool 0x5D00…fB3D");
+  assert.equal(poolLabel(top, undefined, []), "Unknown Pool 0x5D00…fB3D");
+  assert.notEqual(poolLabel(unnamed[0], undefined, []), poolLabel(top, undefined, []));
+  assert.equal(poolLabel(namaste[0], { label_vault: namaste[1], label_vault_status: "unique" }, registry), "Namaste Club");
+  assert.equal(poolLabel(namaste[0], { label_vault: namaste[1], label_vault_status: "disputed" }, registry), unknown(namaste[0]));
+});
+
 test("zero and malformed keys cannot supply names; valid Evrmore keys match exactly", () => {
   const evrWallet = "EPLuqZ592JG96kz8a1GCmCNcUAcA9gVikD";
   const evrVault = "e2BoTwGFNiVkdMSwTCmSxtYKu6d4qVdesK";
@@ -81,7 +95,7 @@ test("zero and malformed keys cannot supply names; valid Evrmore keys match exac
   assert.equal(poolDisplayName(evrWallet.toLowerCase(), null, [registryRow(evrWallet, "Evrmore Wallet")]), undefined);
 });
 
-test("both pool tables share the registry and use selected-day vault evidence only for names", { timeout: 5000 }, async (t) => {
+test("both pool tables share the registry and use selected-day vault evidence only for names", { timeout: 20_000 }, async (t) => {
   // Stub network/DB boundaries, not the day selection or table components.
   function mockModule(id: string, exports: object) {
     const path = require.resolve(id);
@@ -179,7 +193,7 @@ test("both pool tables share the registry and use selected-day vault evidence on
   const historical = await pending;
   assert.match(historical, /No data for 2026-11-27 yet — showing the most recent day with data \(2026-11-26\)/);
   assert.match(historical, /pool names are current, not historical/);
-  expectLabels(historical, ["Namaste Club", "kube2", "Synapool", "Satorinet", "Unknown Pool"]);
+  expectLabels(historical, ["Namaste Club", "kube2", "Synapool", "Satorinet", unknown(unnamed[0])]);
   assert.equal(getLivePools.mock.callCount(), 1);
   const legend = historical.match(/<div data-test="earnings-legend">([^<]*)<\/div>/)?.[1];
   assert.ok(legend, "actual Earnings legend renders");
@@ -190,10 +204,13 @@ test("both pool tables share the registry and use selected-day vault evidence on
   const historicalTables = tables(historical);
   assert.doesNotMatch(historicalTables[0]!, /Workers \(Live\)|63\.0%/);
   assert.match(historicalTables[1]!, /Unverified/);
-  assert.match(historicalTables[1]!, /no configured pool fee; fee is not verified/);
+  assert.match(historicalTables[1]!, /Net not verified/);
+  // One compact disclosure replaces a long per-address message under every row.
+  assert.match(historical, /<details[^>]*><summary[^>]*>Fee not verified for \d+ pools?; net returns unverified/);
+  assert.equal(historical.match(/<details/g)?.length, 2, "Returns and chart each render one disclosure");
 
   const baseline = historicalTables.map((table) =>
-    table.replace("Namaste Club", "Unknown Pool").replace("kube2", "Unknown Pool")
+    table.replace("Namaste Club", unknown(namaste[0])).replace("kube2", unknown(kube[0]))
   );
   response = () => new Promise<never>(() => {});
   tooltipLabels.length = 0;
@@ -202,10 +219,10 @@ test("both pool tables share the registry and use selected-day vault evidence on
   const unknownLegend = noRegistry.match(/<div data-test="earnings-legend">([^<]*)<\/div>/)?.[1];
   assert.ok(unknownLegend, "actual Earnings legend renders with no registry");
   for (const address of [namaste[0], kube[0]]) {
-    assert.ok(unknownLegend.includes(`Unknown Pool (${address})`), `legend identifies unknown ${address}`);
+    assert.ok(unknownLegend.includes(unknown(address)), `legend identifies unknown ${address}`);
   }
-  assert.ok(tooltipLabels.includes(`Unknown Pool (${namaste[0]}) (unverified fee)`));
-  assert.ok(tooltipLabels.includes(`Unknown Pool (${kube[0]}) (25.00%)`));
+  assert.ok(tooltipLabels.includes(`${unknown(namaste[0])} (unverified fee)`));
+  assert.ok(tooltipLabels.includes(`${unknown(kube[0])} (25.00%)`));
   response = () => Promise.reject(new Error("registry unavailable"));
   assert.deepEqual(tables(await renderPage()), baseline, "registry rejection is also optional");
   const satorinet = KNOWN_POOLS.find(({ name }) => name === "Satorinet")!;
@@ -232,14 +249,26 @@ test("both pool tables share the registry and use selected-day vault evidence on
   // A second selected-day read would see newer, contradictory evidence for the same raw pool.
   refreshedRows = rows.map((row, i) => i === 0 ? { ...row, label_vault: null, label_vault_status: "disputed" } : row);
   response = () => Promise.resolve(registry);
-  expectLabels(await renderPage(), ["Namaste Club", "kube2", "Synapool", "Satorinet", "Unknown Pool"]);
+  expectLabels(await renderPage(), ["Namaste Club", "kube2", "Synapool", "Satorinet", unknown(unnamed[0])]);
   assert.equal(selectedDayReads, 1);
   refreshedRows = rows;
 
   t.mock.timers.setTime(selectedDate.getTime());
   const vaultOnly = tables(await renderPage());
   assert.match(vaultOnly[0]!, /Workers \(Live\)/);
-  assert.doesNotMatch(vaultOnly[0]!, /63\.0%|test-live/);
+  // The registry is keyed by vault, so the selected day's unique vault joins live metrics (never name evidence alone).
+  const liveRow = (table: string, address: string) =>
+    (table.match(/<tr\b[\s\S]*?<\/tr>/g) ?? []).find((row) => row.includes(`href="/address/${address}"`))!;
+  for (const [address] of [kube, syna, sato, unnamed]) assert.match(liveRow(vaultOnly[0]!, address), /63\.0%[\s\S]*test-live/);
+  // Two registry rows claim Namaste's vault: ambiguous, so unavailable rather than a guess.
+  assert.doesNotMatch(liveRow(vaultOnly[0]!, namaste[0]), /63\.0%/);
+  assert.match(liveRow(vaultOnly[0]!, namaste[0]), /n\/a/);
+  assert.match(vaultOnly[0]!, /n\/a/);
+
+  // A registry slower than the old 150ms cutoff but within the page's wait is used, not dropped.
+  response = () => new Promise((resolve) => setTimeout(() => resolve(registry), 400));
+  assert.match(liveRow(tables(await renderPage())[0]!, sato[0]), /63\.0%/);
+  response = () => Promise.resolve(registry);
 
   // SQL has rejected the shared vault for both claimants. A direct registry name still works.
   for (const i of [2, 4]) rows[i] = { ...rows[i]!, label_vault: null, label_vault_status: "disputed" };
@@ -249,21 +278,24 @@ test("both pool tables share the registry and use selected-day vault evidence on
     registryRow(kube[0].toLowerCase(), "", " Live Alias ", 0.21),
   ];
   response = () => Promise.resolve(conflicts);
-  expectLabels(await renderPage(), ["Unknown Pool", "Live Alias", "Unknown Pool", "Satorinet", "Unknown Pool"]);
+  expectLabels(await renderPage(), [unknown(namaste[0]), "Live Alias", unknown(syna[0]), "Satorinet", unknown(unnamed[0])]);
 
   response = () => Promise.resolve([...conflicts, registryRow(syna[0].toLowerCase(), "Independent Pool", null, 0.34)]);
   const disputed = await renderPage();
-  expectLabels(disputed, ["Unknown Pool", "Live Alias", "Independent Pool", "Satorinet", "Unknown Pool"]);
+  expectLabels(disputed, [unknown(namaste[0]), "Live Alias", "Independent Pool", "Satorinet", unknown(unnamed[0])]);
   const todayTables = tables(disputed);
   assert.match(todayTables[0]!, /21\.0%/);
   assert.match(todayTables[0]!, /34\.0%/);
-  assert.doesNotMatch(todayTables[0]!, /63\.0%/);
+  // Only Satorinet still joins through a verified vault; disputed and ambiguous ones show n/a.
+  assert.equal(todayTables[0]!.match(/63\.0%/g)?.length, 1);
+  assert.match(liveRow(todayTables[0]!, sato[0]), /63\.0%/);
+  for (const [address] of [namaste, unnamed]) assert.match(liveRow(todayTables[0]!, address), /n\/a/);
   assert.doesNotMatch(todayTables[1]!, /21\.0%|34\.0%/);
-  assert.equal(getLivePools.mock.callCount(), 7);
+  assert.equal(getLivePools.mock.callCount(), 8);
 
   hasData = false;
   assert.match(await renderPage(), /No pool data for this day/);
-  assert.equal(getLivePools.mock.callCount(), 7);
+  assert.equal(getLivePools.mock.callCount(), 8);
 });
 
 test("earnings legend and tooltip use names and raw identities for same-color pools", async (t) => {

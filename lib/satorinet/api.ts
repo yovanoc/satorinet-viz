@@ -44,12 +44,15 @@ function isHistorical(date: Date): boolean {
   return normalizeToUTCMidnight(date).getTime() < getTodayMidnightUTC().getTime();
 }
 
+type RequestBounds = { timeout: number; retry: { limit: number } };
+
 async function fetchParsed<T>(
   path: string,
   schema: z.ZodMiniType<T>,
-  searchParams?: Record<string, string>
+  searchParams?: Record<string, string>,
+  bounds?: RequestBounds
 ): Promise<T> {
-  const res = await limiter.schedule(() => client.get(path, { searchParams }).json());
+  const res = await limiter.schedule(() => client.get(path, { searchParams, ...bounds }).json());
   return schema.parse(res);
 }
 
@@ -62,13 +65,14 @@ const RAW_TTL = 60 * 60 * 26; // survives a full day of warmer failures
 
 async function fetchParsedWithFallback<T>(
   path: string,
-  schema: z.ZodMiniType<T>
+  schema: z.ZodMiniType<T>,
+  bounds?: RequestBounds
 ): Promise<T> {
   const rawKey = `satorinet:raw:${path}`;
 
   let data: T;
   try {
-    data = await fetchParsed(path, schema);
+    data = await fetchParsed(path, schema, undefined, bounds);
   } catch (requestError) {
     try {
       const raw = await redis.get(rawKey);
@@ -195,10 +199,16 @@ function normalizeLivePool(pool: RawLivePool): LivePool {
 
 const livePoolsResponseSchema = z.object({ pools: z.array(livePoolSchema) });
 
+/**
+ * The registry decorates a page that must not wait on it: one attempt, bounded well below the
+ * shared client's 30s x 4 attempts, then the Redis copy. The page waits slightly longer than this.
+ */
+const LIVE_POOLS_BOUNDS: RequestBounds = { timeout: 4_000, retry: { limit: 0 } };
+
 async function getLivePoolsCached(): Promise<LivePool[]> {
   "use cache";
   cacheLife("hours");
-  return (await fetchParsedWithFallback("pools", livePoolsResponseSchema)).pools.map(
+  return (await fetchParsedWithFallback("pools", livePoolsResponseSchema, LIVE_POOLS_BOUNDS)).pools.map(
     normalizeLivePool
   );
 }

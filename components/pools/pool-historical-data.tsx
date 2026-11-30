@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select";
 import { ChartContainer } from "@/components/ui/chart";
 import { formatDateOnly } from "@/lib/date";
+import { FeeWarnings, type FeeWarningItem } from "./fee-warning";
 
 interface HistoricalData {
   date: string;
@@ -44,7 +45,7 @@ interface PoolHistoricalDataProps {
   workerStats: WorkerStats[];
   date: Date;
   poolName: string;
-  feeWarning?: string;
+  feeWarnings?: FeeWarningItem[];
 }
 
 const PoolHistoricalData: FC<PoolHistoricalDataProps> = ({
@@ -52,7 +53,7 @@ const PoolHistoricalData: FC<PoolHistoricalDataProps> = ({
   workerStats,
   date,
   poolName,
-  feeWarning,
+  feeWarnings = [],
 }) => {
   const [stakingMetric, setStakingMetric] = useState<
     "total_staking_power" | "contributor_counts" | "performance"
@@ -70,11 +71,7 @@ const PoolHistoricalData: FC<PoolHistoricalDataProps> = ({
             {formatDateOnly(date)}
           </p>
         </CardTitle>
-        {feeWarning ? (
-          <p className="text-xs text-amber-600 dark:text-amber-400">
-            Fee warning: {feeWarning}
-          </p>
-        ) : null}
+        <FeeWarnings items={feeWarnings} />
       </CardHeader>
       <CardContent className="p-4 md:p-4">
         <Tabs defaultValue="staking" className="w-full">

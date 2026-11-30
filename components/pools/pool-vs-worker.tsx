@@ -4,6 +4,7 @@ import { formatCurrency, formatSatori } from "@/lib/format";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, Legend, LineChart, Line } from "recharts";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
 import type { PoolsVSWorkerData } from "@/lib/db/queries/pools/worker-comparison";
+import { collectFeeWarnings, FeeWarnings } from "./fee-warning";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const SELF_COLOR = "#388E3C";
@@ -278,26 +279,20 @@ export function PoolComparisonChart({ data }: PoolComparisonChartProps) {
     .filter((entry) => entry.date >= MIN_AVG_DISTANCE_DATE)
     .map((entry) => entry);
 
-  const feeWarnings = Array.from(
-    new Set(
-      data.flatMap((entry) =>
-        Object.values(entry.pools)
-          .map((pool) => pool.feeWarning)
-          .filter((warning): warning is string => Boolean(warning))
-      )
+  const feeWarnings = collectFeeWarnings(
+    data.flatMap((entry) =>
+      Object.values(entry.pools).map((pool) => ({
+        name: pool.pool?.name ?? pool.poolAddress,
+        address: pool.poolAddress,
+        warning: pool.feeWarning,
+        feeVerified: pool.feeVerified,
+      }))
     )
   );
 
   return (
     <div className="flex h-full w-full flex-col gap-2">
-      {feeWarnings.map((warning) => (
-        <div
-          key={warning}
-          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
-        >
-          Fee warning: {warning}
-        </div>
-      ))}
+      <FeeWarnings items={feeWarnings} />
       <Tabs defaultValue="earnings" className="h-full w-full flex flex-col">
       <TabsList className="grid w-full grid-cols-2 mb-2">
         <TabsTrigger value="earnings">Earnings</TabsTrigger>

@@ -20,6 +20,7 @@ import {
   mergeKnownPool,
   poolAddressForms,
   poolDisplayName,
+  matchLivePools,
 } from "./pool-utils";
 
 const DATE = new Date("2026-01-15T00:00:00.000Z");
@@ -35,7 +36,7 @@ test("normalizes live and audit percentage-point contracts", () => {
   assert.equal(auditDateParam(new Date("2026-01-15T23:59:00Z")), "2026-01-15");
   assert.equal(
     parsedAuditCacheKey("stakers", DATE),
-    "satorinet:audit:stakers:v2:2026-01-15"
+    "satorinet:audit:stakers:v3:2026-01-15"
   );
   assert.equal(
     parsedAuditCacheKey("workers", DATE),
@@ -93,7 +94,7 @@ test("enriches address-only known pools before legacy fallback", () => {
   const fee = resolvePoolFee({ address: knownPool.address }, DATE, null);
   assert.equal(fee.source, "known");
   assert.deepEqual(fee.fees, getPoolFeesForDate(knownPool, DATE)?.fees);
-  assert.match(fee.warning ?? "", /using configured pool fee/);
+  assert.match(fee.warning ?? "", /using configured fee/);
 });
 
 test("keeps a zero audit commission as a verified fee", () => {
@@ -118,7 +119,7 @@ test("rejects malformed, out-of-range, and inconsistent audit commissions", () =
   ]) {
     const fee = resolvePoolFee(knownPool, DATE, rows);
     assert.equal(fee.source, "known");
-    assert.match(fee.warning ?? "", /Audit commission/);
+    assert.match(fee.warning ?? "", /using configured fee/);
   }
 });
 
@@ -226,7 +227,7 @@ test("recognizing Synapool does not verify a fee without audit data", () => {
   const fee = resolvePoolFee({ address: "0x8656A54B5570d77D2DA7CCC1bc3E927C993DEF3E" }, DATE, null);
   assert.equal(fee.source, "unknown");
   assert.equal(fee.fees, null);
-  assert.match(fee.warning ?? "", /fee is not verified/);
+  assert.match(fee.warning ?? "", /Fee not verified.*net is not verified/);
 });
 
 test("isSamePool links legacy Evrmore and Base addresses of one pool", () => {
@@ -305,4 +306,131 @@ test("observed vaults decorate names without becoming pool identities", () => {
   } finally {
     KNOWN_POOLS.pop();
   }
+});
+
+/* Dated public audit values (network.satorinet.io, stakers?date=...): the raw key shown on /pools is
+ * `pool_alias`; `pool_wallet` is a different address and the CSV has no pool_vault column. */
+const NAMASTE_KEY = "0xbB28Ce614addF0C80Cfd860fb0138a32A545f4Db";
+const NAMASTE_WALLET = "0x2FadEe6Bab6d8D51DA45B9952348ABfc1e0B5f3D";
+const SYNAPOOL_KEY = "0xedEff04f1B58bA671d0ce7a21992c0a18Fe51752";
+const SYNAPOOL_WALLET = "0x8656A54B5570d77D2DA7CCC1bc3E927C993DEF3E";
+const SATORINET_KEY = "0xF2955d65FeaFb49D218ca53eF0f036c23C9Ac426";
+const SATORINET_WALLET = "0xc429790EB40791337BE6d5c9212048CC85cD746B";
+const KEY_5D00 = "0x5D00e701438E411c5566a36C16A02D8b1415fB3D";
+const WALLET_5D00 = "0x4D2Be8bAe67F37DBdf18962De6e8938445f8DD49";
+
+const aliasRow = (alias: string | null, wallet: string, commission: number | null) => ({
+  pool_alias: alias,
+  pool_wallet: wallet,
+  pool_vault: null,
+  pool_commission: commission,
+});
+
+const day26 = [
+  aliasRow(NAMASTE_KEY, NAMASTE_WALLET, 21),
+  aliasRow(SYNAPOOL_KEY, SYNAPOOL_WALLET, 10),
+  aliasRow(SATORINET_KEY, SATORINET_WALLET, 40),
+  aliasRow(KEY_5D00, WALLET_5D00, 40),
+];
+const day27 = [
+  aliasRow(NAMASTE_KEY, NAMASTE_WALLET, 21),
+  aliasRow(SYNAPOOL_KEY, SYNAPOOL_WALLET, 1),
+  aliasRow(SATORINET_KEY, SATORINET_WALLET, 40),
+  aliasRow(KEY_5D00, WALLET_5D00, 30),
+];
+
+test("each selected day's audit alias supplies that day's commission for the raw key", () => {
+  const percent = (rows: typeof day26, address: string, vault?: string) => {
+    const fee = resolvePoolFee({ address, vault_address: vault }, DATE, rows);
+    assert.equal(fee.source, "audit");
+    assert.equal(fee.warning, undefined);
+    return fee.fees && fee.fees.type === "percent" ? fee.fees.percent : undefined;
+  };
+  assert.equal(percent(day26, NAMASTE_KEY, NAMASTE_WALLET), 0.21);
+  assert.equal(percent(day26, SYNAPOOL_KEY, SYNAPOOL_WALLET), 0.1);
+  assert.equal(percent(day27, SYNAPOOL_KEY, SYNAPOOL_WALLET), 0.01);
+  assert.equal(percent(day26, KEY_5D00), 0.4);
+  assert.equal(percent(day27, KEY_5D00), 0.3);
+  assert.equal(percent(day27, SATORINET_KEY), 0.4);
+  assert.equal(percent(day27, "EcJRjWynLxVZcGSY5nXXXMmrQvddeLQRVY"), 0.4);
+  assert.equal(percent(day27, NAMASTE_KEY.toLowerCase()), 0.21);
+});
+
+test("an alias join never invents a fee: missing, unrelated, or blank aliases stay unverified", () => {
+  const unknown = "0x9999999999999999999999999999999999999999";
+  for (const rows of [
+    null,
+    day26,
+    [aliasRow(null, WALLET_5D00, 5), aliasRow("", NAMASTE_WALLET, 6)],
+  ]) {
+    const fee = resolvePoolFee({ address: unknown }, DATE, rows);
+    assert.equal(fee.source, "unknown");
+    assert.equal(fee.fees, null);
+    assert.match(fee.warning!, /Fee not verified/);
+    assert.ok(!fee.warning!.includes(unknown), "warnings stay address-free");
+  }
+  // A blank alias does not stop a genuine wallet match.
+  const walletMatch = resolvePoolFee({ address: WALLET_5D00 }, DATE, [aliasRow(null, WALLET_5D00, 30)]);
+  assert.equal(walletMatch.source, "audit");
+});
+
+test("conflicting alias evidence is invalid, not a fee", () => {
+  const split = resolvePoolFee({ address: KEY_5D00 }, DATE, [
+    aliasRow(KEY_5D00, WALLET_5D00, 30),
+    aliasRow(KEY_5D00, NAMASTE_WALLET, 30),
+  ]);
+  assert.equal(split.source, "unknown");
+  assert.match(split.warning!, /alias and wallet identify different pool rows/);
+
+  const shadowed = resolvePoolFee({ address: KEY_5D00 }, DATE, [
+    aliasRow(KEY_5D00, WALLET_5D00, 30),
+    aliasRow(NAMASTE_KEY, KEY_5D00, 30),
+  ]);
+  assert.equal(shadowed.source, "unknown");
+
+  for (const rows of [
+    [aliasRow(KEY_5D00, WALLET_5D00, 30), aliasRow(KEY_5D00, WALLET_5D00, 31)],
+    [aliasRow(KEY_5D00, WALLET_5D00, null)],
+  ]) {
+    const fee = resolvePoolFee({ address: KEY_5D00 }, DATE, rows);
+    assert.equal(fee.source, "unknown");
+    assert.match(fee.warning!, /audit pool_commission/);
+  }
+});
+
+test("an audited zero by alias stays a verified fee, distinct from missing data", () => {
+  const zero = resolvePoolFee({ address: KEY_5D00 }, DATE, [aliasRow(KEY_5D00, WALLET_5D00, 0)]);
+  assert.equal(zero.source, "audit");
+  assert.deepEqual(zero.fees, { type: "percent", percent: 0 });
+  assert.equal(zero.warning, undefined);
+  assert.equal(resolvePoolFee({ address: KEY_5D00 }, DATE, null).fees, null);
+});
+
+test("live registry rows join ranked wallets by verified vault, never ambiguously", () => {
+  const live = (address: string, total_lent = 1) => ({
+    address, alias: null, commission: 0.4, version: null, worker_count: 0,
+    active_workers: 0, lender_count: 0, total_lent, avg_worker_earnings: 0,
+  });
+  const wallet = "0xedEff04f1B58bA671d0ce7a21992c0a18Fe51752";
+  const vault = "0x4D2Be8bAe67F37DBdf18962De6e8938445f8DD49";
+  const unique = { pool_address: wallet, label_vault: vault.toLowerCase(), label_vault_status: "unique" as const };
+
+  // A registry row keyed by the vault joins the wallet-keyed ranked pool, case-insensitively.
+  assert.equal(matchLivePools([unique], [live(vault)]).get(wallet)?.address, vault);
+  // A disputed or absent vault is not join evidence.
+  assert.equal(matchLivePools([{ ...unique, label_vault_status: "disputed" }], [live(vault)]).size, 0);
+  assert.equal(matchLivePools([{ pool_address: wallet }], [live(vault)]).size, 0);
+  // Two rows for one pool are ambiguous; so is one row claimed by two pools.
+  assert.equal(matchLivePools([unique], [live(vault), live(wallet)]).size, 0);
+  const other = { pool_address: "0x9b0d48c52554A0A03A134af00a21dE4136D8882c", label_vault: vault, label_vault_status: "unique" as const };
+  assert.equal(matchLivePools([unique, other], [live(vault)]).size, 0);
+  // A curated pool joins through its own vault even without same-day vault evidence.
+  const satorinet = KNOWN_POOLS.find(({ name }) => name === "Satorinet")!;
+  assert.equal(
+    matchLivePools([{ pool_address: satorinet.base_address! }], [live(satorinet.base_vault_address!.toLowerCase())]).size,
+    1,
+  );
+  // The zero address never joins.
+  const zero = "0x" + "0".repeat(40);
+  assert.equal(matchLivePools([{ ...unique, label_vault: zero }], [live(zero)]).size, 0);
 });

@@ -29,6 +29,11 @@ import {
   type ResolvedPoolFee,
 } from "@/lib/pool-utils";
 import { cn } from "@/lib/utils";
+import {
+  collectFeeWarnings,
+  FeeWarnings,
+  type FeeWarningItem,
+} from "./fee-warning";
 import { formatCurrency } from "@/lib/format";
 
 const PERIODS = [7, 30, 60, 90] as const;
@@ -53,7 +58,7 @@ type Computed = {
   projected: boolean;
   feePercent: number | null;
   feeSource: FeeSource | "mixed";
-  warnings: string[];
+  warnings: FeeWarningItem[];
   returnPct: number;
   finalBalance: number;
 };
@@ -72,10 +77,8 @@ function compound(
   let current = balance;
   let feePercent: number | null = null;
   const feeSources = new Set<FeeSource>();
-  const warnings = new Set<string>();
   for (const day of window) {
     feeSources.add(day.fee.source);
-    if (day.fee.warning) warnings.add(day.fee.warning);
     if (net) {
       const applied = applyFees({
         poolAddress: pool.address,
@@ -109,7 +112,14 @@ function compound(
     projected,
     feePercent,
     feeSource: feeSources.size === 1 ? [...feeSources][0]! : "mixed",
-    warnings: [...warnings],
+    warnings: collectFeeWarnings(
+      window.map((day) => ({
+        name: pool.name,
+        address: pool.address,
+        warning: day.fee.warning,
+        feeVerified: day.fee.fees !== null,
+      }))
+    ),
     returnPct: balance > 0 ? (finalBalance / balance - 1) * 100 : 0,
     finalBalance,
   };
@@ -193,6 +203,7 @@ export function PoolReturnsTable({
           />
           <span className="text-xs text-muted-foreground">SATORI over {period} days</span>
         </div>
+        {mode === "net" ? <FeeWarnings items={rows.flatMap((row) => row.warnings)} /> : null}
         <div className="overflow-x-auto rounded-lg border">
           <Table>
             <TableHeader>
@@ -241,11 +252,6 @@ export function PoolReturnsTable({
                             )}%`
                           : "Unverified"
                       : "—"}
-                    {row.warnings.length > 0 ? (
-                      <div className="text-xs text-amber-600 dark:text-amber-400">
-                        {row.warnings.map((warning) => <div key={warning}>{warning}</div>)}
-                      </div>
-                    ) : null}
                   </TableCell>
                   <TableCell
                     className={cn(
@@ -257,6 +263,11 @@ export function PoolReturnsTable({
                   >
                     {row.returnPct >= 0 ? "+" : ""}
                     {formatCurrency(row.returnPct, 2)}%
+                    {mode === "net" && row.warnings.some((w) => w.unverified) ? (
+                      <div className="text-xs font-normal text-amber-600 dark:text-amber-400">
+                        Net not verified
+                      </div>
+                    ) : null}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {formatCurrency(row.finalBalance, 2)}

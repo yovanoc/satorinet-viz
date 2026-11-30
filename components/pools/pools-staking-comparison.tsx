@@ -1,4 +1,4 @@
-import { mergeKnownPool, poolDisplayName } from "@/lib/pool-utils";
+import { mergeKnownPool, poolLabel } from "@/lib/pool-utils";
 import {
   mostWantedTop,
   type Pool,
@@ -155,11 +155,10 @@ async function getComparisonData({ date, topPools }: Pick<PoolsStakingComparison
 export async function PoolsStakingComparison({ date, topPools, rankedPools, registry }: PoolsStakingComparisonProps) {
   const [data, rows] = await Promise.all([getComparisonData({ date, topPools }), registry]);
   const { topOnes, earningsData, avgDistanceData, fullStakeAmount, satoriPrice } = data;
-  const namedPools = topOnes.map((pool) => {
-    const ranked = rankedPools.find((row) => row.pool_address === pool.address);
-    const name = poolDisplayName(pool.address, ranked?.label_vault_status === "unique" ? ranked.label_vault : null, rows);
-    return { ...pool, name: name ?? `Unknown Pool (${pool.address})` };
-  });
+  const namedPools = topOnes.map((pool) => ({
+    ...pool,
+    name: poolLabel(pool.address, rankedPools.find((row) => row.pool_address === pool.address), rows),
+  }));
   return (
     <PoolsComparisonTabs
       pools={namedPools}

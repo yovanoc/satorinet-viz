@@ -2,6 +2,7 @@ import type { PoolData } from "@/components/pools/daily-contributor-address-card
 import DailyContributorAddressCard from "@/components/pools/daily-contributor-address-card";
 import DatePickerWrapper from "@/components/date-picker-wrapper";
 import { PageHeader } from "@/components/page-header";
+import { collectFeeWarnings, type FeeWarningItem } from "@/components/pools/fee-warning";
 import PoolHistoricalData from "@/components/pools/pool-historical-data";
 import PoolSelectorWrapper from "@/components/pools/pool-selector-wrapper";
 import PoolWorkerComparison from "@/components/pools/pool-vs-worker-comparison";
@@ -102,14 +103,20 @@ async function ContributorsAndPredictors({
 
 async function PoolDataSection({ date, pool }: { date: Date; pool: TopPoolWithName }) {
   const knownPool = findKnownPool(pool.address, pool.vault_address);
+  const name = knownPool?.name ?? pool.address;
   let historicalData: Awaited<ReturnType<typeof getPoolHistoricalData>>;
   let workerStats: Awaited<ReturnType<typeof getPoolWorkerStats>>;
   let workerReward: WorkerReward | null;
-  let feeWarning: string | undefined;
+  let feeWarnings: FeeWarningItem[];
 
   try {
     const feeSnapshot = await getPoolFeeSnapshot([pool], date);
-    feeWarning = feeSnapshot[pool.address]?.warning;
+    const fee = feeSnapshot[pool.address];
+    feeWarnings = fee
+      ? collectFeeWarnings([
+          { name, address: pool.address, warning: fee.warning, feeVerified: fee.fees !== null },
+        ])
+      : [];
     [historicalData, workerStats, workerReward] = await Promise.all([
       getPoolHistoricalData(pool, date, 30, feeSnapshot[pool.address]),
       getPoolWorkerStats(pool.address, pool.vault_address, date),
@@ -154,8 +161,6 @@ async function PoolDataSection({ date, pool }: { date: Date; pool: TopPoolWithNa
     closed: knownPool?.closed,
   };
 
-  const name = knownPool?.name ?? pool.address;
-
   return (
     <div className="h-full flex flex-col gap-8">
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
@@ -172,7 +177,7 @@ async function PoolDataSection({ date, pool }: { date: Date; pool: TopPoolWithNa
             workerStats={workerStats ?? []}
             date={date}
             poolName={name}
-            feeWarning={feeWarning}
+            feeWarnings={feeWarnings}
           />
         </div>
         <div className="xl:col-span-5 flex flex-col gap-6 order-3">

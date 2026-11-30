@@ -5,8 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { CalendarForm } from "../components/date-picker";
 import { Calendar } from "../components/ui/calendar";
 
-import { formatDateOnly } from "./date";
-import { formatDateParam } from "./date-param";
+import { formatDateOnly, getTodayMidnightUTC } from "./date";
+import { formatDateParam, parseDateParam } from "./date-param";
 
 test("date-only picker and chart values keep their UTC calendar day", () => {
   const previousTimeZone = process.env.TZ;
@@ -47,4 +47,13 @@ test("date-only picker and chart values keep their UTC calendar day", () => {
     if (previousTimeZone === undefined) delete process.env.TZ;
     else process.env.TZ = previousTimeZone;
   }
+});
+
+test("today and the default selected day are the UTC calendar day, whatever the server timezone", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-30T23:59:59.999Z") });
+  assert.equal(getTodayMidnightUTC().toISOString(), "2026-11-30T00:00:00.000Z");
+  assert.equal(parseDateParam().toISOString(), "2026-11-30T00:00:00.000Z");
+  t.mock.timers.setTime(new Date("2026-12-01T00:00:00.000Z").getTime());
+  assert.equal(getTodayMidnightUTC().toISOString(), "2026-12-01T00:00:00.000Z");
+  assert.equal(parseDateParam().toISOString(), "2026-12-01T00:00:00.000Z");
 });
