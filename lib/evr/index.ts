@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 export const isValidAddress = (address: string) =>
   address.length === 34 && (address.startsWith("E") || address.startsWith("e"));
 
-const EVR_NETWORK: bitcoin.networks.Network = {
+export const EVR_NETWORK: bitcoin.networks.Network = {
   messagePrefix: '\x18Evrmore Signed Message:\n',
   bech32: 'ev',
   bip32: { public: 0x0488b21e, private: 0x0488ade4 },

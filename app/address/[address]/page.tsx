@@ -6,6 +6,7 @@ import { EvrAddress } from "./components/evr";
 import { BaseAddress } from "./components/base";
 import { Address } from "@/components/address";
 import { getBaseAddress } from "@/lib/base/evr_to_base";
+import { readCachedBaseAddress } from "@/lib/base/evr-base-resolution";
 import { MetricCard } from "@/components/network/metric-card";
 import { NetworkChartCard } from "@/components/network/network-chart-card";
 import { RoleBadge } from "@/components/network/badges";
@@ -143,7 +144,14 @@ export default async function AddressPage({
 }) {
   const address = (await params).address;
   const isBaseAddress = /^0x[0-9a-fA-F]{40}$/.test(address);
-  const baseAddress = isBaseAddress ? address : await getBaseAddress(address);
+  const cached = isBaseAddress
+    ? undefined
+    : await readCachedBaseAddress(address, getBaseAddress);
+  const baseAddress = isBaseAddress
+    ? address
+    : cached?.status === "hit"
+      ? cached.baseAddress
+      : undefined;
 
   return (
     <div className="flex w-full flex-col gap-8 px-4 py-6 lg:px-6">
@@ -199,7 +207,7 @@ export default async function AddressPage({
             >
               <h3 className="text-md font-semibold text-primary mb-4">Evrmore Chain</h3>
               <Suspense fallback={<Skeleton className="h-8 w-full text-center mb-4" />}>
-                <EvrAddress address={address} />
+                <EvrAddress address={address} baseLookup={cached} />
               </Suspense>
             </div>
           )}

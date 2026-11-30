@@ -4,8 +4,19 @@ import { formatSatori } from "@/lib/format";
 import { TransactionItem } from "./transaction-item";
 import { resolveAddress } from "@/lib/evr/wallet-vault";
 import { Address } from "@/components/address";
+import {
+  resolveEvrBaseAddress,
+  type CachedBaseAddress,
+} from "@/lib/base/evr-base-resolution";
+import { SameKeyBaseAddress } from "./same-key-base-address";
 
-export async function EvrAddress({ address }: { address: string }) {
+export async function EvrAddress({
+  address,
+  baseLookup,
+}: {
+  address: string;
+  baseLookup?: CachedBaseAddress;
+}) {
   if (!isValidAddress(address)) {
     return (
       <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6">
@@ -30,6 +41,16 @@ export async function EvrAddress({ address }: { address: string }) {
       </div>
     );
   }
+
+  // Only on a cache miss, and only from the transactions fetched above.
+  const sameKey =
+    baseLookup?.status === "miss"
+      ? await resolveEvrBaseAddress({
+          address,
+          cached: baseLookup,
+          getTransactions: async () => Object.values(data.txs),
+        })
+      : null;
 
   return (
     <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6 w-full">
@@ -107,6 +128,8 @@ export async function EvrAddress({ address }: { address: string }) {
             address linked to wallet: <Address address={resolve.wallet} />
           </div>
         )}
+
+        {sameKey && <SameKeyBaseAddress result={sameKey} />}
 
         {resolve.type === "unknown" && (
           <div className="text-sm text-muted-foreground italic">
