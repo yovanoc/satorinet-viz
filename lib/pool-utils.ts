@@ -1,5 +1,6 @@
 import { address as bitcoinAddress } from "bitcoinjs-lib";
 import { KNOWN_POOLS, type Pool, type StakingFee } from "./known_pools";
+import { INFERRED_LABEL_EVIDENCE } from "./pool-label-evidence";
 import type { LivePool } from "./satorinet/api";
 
 export type FeeSource = "audit" | "known" | "unknown";
@@ -447,11 +448,16 @@ function isLabelAddress(address: string): boolean {
   }
 }
 
-/** Resolve a display name using the raw address and, if verified, its sole vault. */
+/**
+ * Resolve a display name using the raw address and, if verified, its sole vault.
+ * `rankedWallets` are the raw addresses of every row on the page: inferred wallet evidence
+ * names a row only when no other ranked row spells the same Base wallet.
+ */
 export function poolDisplayName(
   address: string,
   labelVault?: string | null,
   registry: readonly Pick<LivePool, "address" | "pool_name" | "alias">[] = [],
+  rankedWallets: readonly string[] = [],
 ): string | undefined {
   if (!isLabelAddress(address)) return undefined;
   const known = findKnownPool(address);
@@ -466,9 +472,23 @@ export function poolDisplayName(
   // An ambiguous curated vault cannot supply a name, but the raw address still can.
   const unambiguousVault = matches.length > 1 ? null : vault;
   const curated = matches.length === 1 ? matches[0] : undefined;
+  // Display-only same-key inference (see pool-label-evidence.ts): this exact wallet, or this exact unique vault.
+  const hits = INFERRED_LABEL_EVIDENCE.filter((e) =>
+    e.role === "wallet"
+      ? addressesEqual(e.baseAddress, address) &&
+        rankedWallets.filter((w) => addressesEqual(w, address)).length <= 1
+      : addressesEqual(e.baseAddress, unambiguousVault)
+  );
+  const inferred = new Set(hits.map((e) => e.pool));
+  // Wallet and vault both evidenced on this row (Cortex) is the stronger, unflagged case.
+  const bothSides = new Set(hits.map((e) => e.role)).size === 2;
+  // Evidence naming different pools, or disagreeing with the curated vault, relabels nothing.
+  if (inferred.size > 1 || (curated && inferred.size === 1 && !inferred.has(curated.name))) return undefined;
   const host = URL.parse(curated?.url ?? "")?.hostname.replace(/^www\./, "");
   const declared = curated ? [...poolAddresses(curated), curated.label_vault_address] : [];
-  let name = curated?.name;
+  let name = curated?.name ?? [...inferred][0];
+  // Only a name the single-sided inference alone supplied is flagged; curated or registry-confirmed is not.
+  let confirmed = curated !== undefined;
 
   for (const row of registry) {
     if (!addressesEqual(row.address, address) && !addressesEqual(row.address, unambiguousVault)) continue;
@@ -478,8 +498,9 @@ export function poolDisplayName(
     if (key.replace(/^www\./, "") === host && declared.some((own) => addressesEqual(own, row.address))) continue;
     if (name && name.trim().toLowerCase() !== key) return undefined;
     name ??= candidate;
+    confirmed = true;
   }
-  return name;
+  return name && inferred.size > 0 && !confirmed && !bothSides ? `${name} (inferred)` : name;
 }
 
 /**
@@ -490,9 +511,13 @@ export function poolLabel(
   address: string,
   evidence: { label_vault: string | null; label_vault_status: string } | undefined,
   registry: Parameters<typeof poolDisplayName>[2],
+  ranked: readonly { pool_address: string; label_vault?: string | null; label_vault_status?: string }[] = [],
 ): string {
-  const vault = evidence?.label_vault_status === "unique" ? evidence.label_vault : null;
-  return poolDisplayName(address, vault, registry)
+  // A vault several ranked rows claim names none of them, even if upstream marked each "unique".
+  const claims = (vault: string | null | undefined) =>
+    ranked.filter((row) => row.label_vault_status === "unique" && addressesEqual(row.label_vault, vault)).length;
+  const vault = evidence?.label_vault_status === "unique" && claims(evidence.label_vault) <= 1 ? evidence.label_vault : null;
+  return poolDisplayName(address, vault, registry, ranked.map((pool) => pool.pool_address))
     ?? `Unknown Pool ${address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address}`;
 }
 

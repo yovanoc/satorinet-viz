@@ -157,6 +157,8 @@ const TopPools: FC<TopPoolsProps> = ({ pools, showLiveMetrics }) => {
     data: pools,
     columns,
     getRowId: (row) => row.pool_address,
+    // The table has no pager: the default page size of 10 silently hid ranks 11-30.
+    initialState: { pagination: { pageIndex: 0, pageSize: Math.max(pools.length, 1) } },
   });
 
   return (

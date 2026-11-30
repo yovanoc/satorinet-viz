@@ -20,8 +20,18 @@ const kube = ["0xefDDC297F1a6b12416cCBc46e7f91D24d36C4638", "0x3bCABA7c82Bc69be5
 const syna = ["0xedEff04f1B58bA671d0ce7a21992c0a18Fe51752", "0x8656A54B5570d77D2DA7CCC1bc3E927C993DEF3E"] as const;
 const sato = ["0xF2955d65FeaFb49D218ca53eF0f036c23C9Ac426", "0xc429790EB40791337BE6d5c9212048CC85cD746B"] as const;
 const unnamed = ["0x7eA9218b909eE7379b5EAB3fdB7dCE4e09770620", "0x0000000000000000000000000000000000000abc"] as const;
-const pools = [namaste, kube, syna, sato, unnamed];
+// Cortex (both endpoints), Axon (wallet only) and Space (vault only) are inferred same-key labels.
+const cortex = ["0x5D00e701438E411c5566a36C16A02D8b1415fB3D", "0x4D2Be8bAe67F37DBdf18962De6e8938445f8DD49"] as const;
+const axon = ["0x83F6E6a10f7d78943C420cBA96DA353e78eDb906", "0x27bc6F7483997D94DcdDed95C7d6B1994cF67d0d"] as const;
+const space = ["0x9b0d48c52554A0A03A134af00a21dE4136D8882c", "0xFE4Ee5cD8B35910A4EBbCb3d634ce099E811c759"] as const;
+// Four more ranked rows with no name evidence at all; 12 rows exceed the table's old 10-row default page.
+const filler = [1, 2, 3, 4].map((n) => [`0x${"a".repeat(39)}${n}`, `0x${"b".repeat(39)}${n}`] as const);
+const firstFive = [namaste, kube, syna, sato, unnamed];
+const rest = [cortex, axon, space, ...filler];
+// Cortex (paired, unflagged) and Axon (single-sided, flagged) rank 3rd/4th so both reach the staking chart (top 4).
+const pools = [namaste, kube, cortex, axon, syna, sato, unnamed, space, ...filler];
 const unknown = (address: string) => `Unknown Pool ${address.slice(0, 6)}…${address.slice(-4)}`;
+const restLabels = (spaceLabel = "Space (inferred)") => ["Cortex", "Axon (inferred)", spaceLabel, ...filler.map(([address]) => unknown(address))];
 
 function tables(html: string) {
   const result = html.match(/<table\b[\s\S]*?<\/table>/g) ?? [];
@@ -47,14 +57,18 @@ const registry = [
   registryRow("0x1111111111111111111111111111111111111111", "Shared Reward"),
 ];
 
-function expectLabels(html: string, expected: string[]) {
+function expectLabels(html: string, five: string[], rested = restLabels()) {
+  const byAddress = new Map<string, string>([
+    ...firstFive.map(([address], i) => [address, five[i]!] as const),
+    ...rest.map(([address], i) => [address, rested[i]!] as const),
+  ]);
   tables(html).forEach((table, i) => {
     const rows = table.match(/<tr\b[\s\S]*?<\/tr>/g) ?? [];
     const path = i === 0 ? "/address/" : "/pools/single?pool=";
-    const namedRows = pools.map(([address], index) => {
+    const namedRows = pools.map(([address]) => {
       const row = rows.find((row) => row.includes(`href="${path}${address}"`));
       assert.ok(row, `Missing link to ${address}`);
-      assert.ok(row.includes(`>${expected[index]}<`), `Wrong label for ${address}`);
+      assert.ok(row.includes(`>${byAddress.get(address)}<`), `Wrong label for ${address}`);
       return row;
     });
     if (i === 0) assert.deepEqual(rows.slice(1), namedRows, "Top Pools preserves DB ranking");
@@ -70,14 +84,16 @@ test("vault names agree case-insensitively, with curated host aliases scoped to 
 });
 
 test("unnamed pools get distinct address labels, never an invented name", () => {
-  // Nov. 30 2026 official registry: this operator vault is listed with null pool_name and alias.
-  const top = "0x5D00e701438E411c5566a36C16A02D8b1415fB3D";
-  const vault = "0x4D2Be8bAe67F37DBdf18962De6e8938445f8DD49";
+  // Nov. 30 2026 official registry lists Cortex's vault with null pool_name and alias; its curated
+  // same-key endpoints (not the registry) name it, so a genuinely unknown row is a different one.
+  const [top, vault] = cortex;
   const unnamedRow = { address: vault, pool_name: null, alias: null } as unknown as LivePool;
   const evidence = { label_vault: vault.toLowerCase(), label_vault_status: "unique" };
-  assert.equal(poolLabel(top, evidence, [unnamedRow]), "Unknown Pool 0x5D00…fB3D");
-  assert.equal(poolLabel(top, undefined, []), "Unknown Pool 0x5D00…fB3D");
-  assert.notEqual(poolLabel(unnamed[0], undefined, []), poolLabel(top, undefined, []));
+  assert.equal(poolLabel(top, evidence, [unnamedRow]), "Cortex");
+  assert.equal(poolLabel(top, undefined, []), "Cortex (inferred)", "one endpoint alone is flagged");
+  const other = "0x9999999999999999999999999999999999999999";
+  assert.equal(poolLabel(unnamed[0], undefined, [unnamedRow]), "Unknown Pool 0x7eA9…0620");
+  assert.notEqual(poolLabel(unnamed[0], undefined, []), poolLabel(other, undefined, []));
   assert.equal(poolLabel(namaste[0], { label_vault: namaste[1], label_vault_status: "unique" }, registry), "Namaste Club");
   assert.equal(poolLabel(namaste[0], { label_vault: namaste[1], label_vault_status: "disputed" }, registry), unknown(namaste[0]));
 });
@@ -117,7 +133,7 @@ test("both pool tables share the registry and use selected-day vault evidence on
     pool_address: address,
     label_vault: vault.toLowerCase(),
     label_vault_status: "unique",
-    total_staking_power: 50 - i * 10,
+    total_staking_power: 100 - i * 5,
     contributor_count: i + 1,
   }));
   let hasData = true;
@@ -198,9 +214,13 @@ test("both pool tables share the registry and use selected-day vault evidence on
   const legend = historical.match(/<div data-test="earnings-legend">([^<]*)<\/div>/)?.[1];
   assert.ok(legend, "actual Earnings legend renders");
   assert.match(legend, /Namaste Club/);
-  assert.match(legend, /Synapool/);
+  assert.match(legend, /Axon \(inferred\)/);
+  assert.doesNotMatch(legend, /Cortex \(inferred\)/);
+  assert.match(legend, /Cortex/);
+  assert.ok(tooltipLabels.some((label) => label.startsWith("Cortex (")), "tooltip uses the inferred Cortex label");
   assert.ok(tooltipLabels.some((label) => label.startsWith("Namaste Club (")), "tooltip uses selected-day Namaste label");
-  assert.ok(tooltipLabels.some((label) => label.startsWith("Synapool (")), "tooltip uses selected-day Synapool label");
+  assert.ok(tooltipLabels.some((label) => label.startsWith("Axon (inferred) (")), "tooltip flags the single-sided Axon label once");
+  assert.ok(!tooltipLabels.some((label) => label.includes("(inferred) (inferred)")));
   const historicalTables = tables(historical);
   assert.doesNotMatch(historicalTables[0]!, /Workers \(Live\)|63\.0%/);
   assert.match(historicalTables[1]!, /Unverified/);
@@ -209,6 +229,7 @@ test("both pool tables share the registry and use selected-day vault evidence on
   assert.match(historical, /<details[^>]*><summary[^>]*>Fee not verified for \d+ pools?; net returns unverified/);
   assert.equal(historical.match(/<details/g)?.length, 2, "Returns and chart each render one disclosure");
 
+  assert.equal((historicalTables[0]!.match(/<tr\b/g) ?? []).length - 1, pools.length, "ranked table shows every ranked row, not the first 10");
   const baseline = historicalTables.map((table) =>
     table.replace("Namaste Club", unknown(namaste[0])).replace("kube2", unknown(kube[0]))
   );
@@ -221,6 +242,9 @@ test("both pool tables share the registry and use selected-day vault evidence on
   for (const address of [namaste[0], kube[0]]) {
     assert.ok(unknownLegend.includes(unknown(address)), `legend identifies unknown ${address}`);
   }
+  assert.ok(unknownLegend.includes("Cortex"), "Cortex needs no registry");
+  assert.ok(unknownLegend.includes("Axon (inferred)"), "Axon needs no registry");
+  assert.ok(tooltipLabels.includes("Axon (inferred) (unverified fee)"));
   assert.ok(tooltipLabels.includes(`${unknown(namaste[0])} (unverified fee)`));
   assert.ok(tooltipLabels.includes(`${unknown(kube[0])} (25.00%)`));
   response = () => Promise.reject(new Error("registry unavailable"));
@@ -271,7 +295,10 @@ test("both pool tables share the registry and use selected-day vault evidence on
   response = () => Promise.resolve(registry);
 
   // SQL has rejected the shared vault for both claimants. A direct registry name still works.
-  for (const i of [2, 4]) rows[i] = { ...rows[i]!, label_vault: null, label_vault_status: "disputed" };
+  for (const [address] of [syna, unnamed]) {
+    const i = rows.findIndex((row) => row.pool_address === address);
+    rows[i] = { ...rows[i]!, label_vault: null, label_vault_status: "disputed" };
+  }
   const conflicts = [
     ...registry.filter(({ address }) => address !== kube[1]),
     registryRow(namaste[1], "Competing Namaste"),
@@ -293,9 +320,21 @@ test("both pool tables share the registry and use selected-day vault evidence on
   assert.doesNotMatch(todayTables[1]!, /21\.0%|34\.0%/);
   assert.equal(getLivePools.mock.callCount(), 8);
 
+  // One vault reused by two ranked rows (even if both arrive "unique") names neither as Space.
+  const spaceIndex = rows.findIndex((row) => row.pool_address === space[0]);
+  const reusedIndex = rows.findIndex((row) => row.pool_address === filler[0]![0]);
+  rows[reusedIndex] = { ...rows[reusedIndex]!, label_vault: space[1], label_vault_status: "unique" };
+  expectLabels(await renderPage(), [unknown(namaste[0]), "Live Alias", "Independent Pool", "Satorinet", unknown(unnamed[0])], restLabels(unknown(space[0])));
+  rows[reusedIndex] = { ...rows[reusedIndex]!, label_vault: filler[0]![1].toLowerCase() };
+
+  // Space is named only by its unique selected-day vault: once that vault is disputed it is unknown
+  // again, while the wallet-evidenced Cortex and Axon rows keep their labels.
+  rows[spaceIndex] = { ...rows[spaceIndex]!, label_vault: null, label_vault_status: "disputed" };
+  expectLabels(await renderPage(), [unknown(namaste[0]), "Live Alias", "Independent Pool", "Satorinet", unknown(unnamed[0])], restLabels(unknown(space[0])));
+
   hasData = false;
   assert.match(await renderPage(), /No pool data for this day/);
-  assert.equal(getLivePools.mock.callCount(), 8);
+  assert.equal(getLivePools.mock.callCount(), 10);
 });
 
 test("earnings legend and tooltip use names and raw identities for same-color pools", async (t) => {
